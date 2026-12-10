@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { won, phone, date, kstDate, kstToday, addDays, trackingList, productLabel } from '@/lib/format';
+import { won, phone, date, shortDate, kstDate, kstToday, addDays, trackingList, productLabel } from '@/lib/format';
 import { StatusPill } from '@/components/StatusSteps';
 import { downloadLotteExcel, parseTrackingFile } from '@/lib/excel';
 import { config } from '@/lib/config';
@@ -18,11 +18,15 @@ const NOSHARE = '배송 안내 안 보냄'; // 송장이 있는데 배송 안내
 const NEXT = { 접수: '발송중', 발송중: '발송완료', 발송완료: '배송완료' };
 // 공유 창은 실제로 보냈는지 알 수 없음
 const SHARE_TIP = '카톡 공유 창에서 실제로 보냈는지는 알 수 없어서, 버튼을 누른 시각으로 기록해요';
-const MINI = { height: 30, fontSize: 12, padding: '0 8px', borderRadius: 6 };
-const KAKAO_MINI = { ...MINI, border: 0, background: '#FEE500', color: '#191600' };
 const STAMP = { 발송중: 'shipped_at', 발송완료: 'delivered_at', 배송완료: 'arrived_at' };
 
 const isUnpaid = (o) => !o.paid_at && o.status !== '취소';
+// 주문 카드 왼쪽 색 띠: 미입금(빨강) > 상태별 (접수 주황, 발송중·발송완료 파랑, 배송완료 초록, 취소 회색)
+const rowTone = (o) => {
+  if (o.status === '취소') return 'st-cancel';
+  if (isUnpaid(o)) return 'st-unpaid';
+  return { 접수: 'st-ready', 발송중: 'st-ship', 발송완료: 'st-ship', 배송완료: 'st-done' }[o.status] || '';
+};
 const canShare = (o) => o.status !== '취소' && !o.purged_at;
 const needsShare = (o) => canShare(o) && (o.shipments || []).some((s) => trackingList(s.tracking_no).length && !s.share_sent_at);
 const bySeq = (o) => [...(o.shipments || [])].sort((a, b) => a.seq - b.seq);
@@ -77,6 +81,7 @@ export default function Orders({ orders, products = [], reload, notify }) {
   const [sort, setSort] = useState('new');      // new = 최신 주문 먼저, old = 오래된 주문 먼저 (포장 순서)
   const [editOrder, setEditOrder] = useState(null); // 고치는 중인 주문 id
   const [showDeposits, setShowDeposits] = useState(false);
+  const [saved, setSaved] = useState(null); // 방금 송장을 저장한 배송지 id ("저장됨 ✓" 잠깐 표시)
   const fileRef = useRef();
 
   // 중복 의심: 취소·파기가 아닌 주문의 배송지를
@@ -172,6 +177,7 @@ export default function Orders({ orders, products = [], reload, notify }) {
   }, [orders, sel, from, to, withShipped]);
 
   const quick = (a, b) => { setFrom(a); setTo(b); };
+  const pick = (f) => { setFilter(f); setSel(new Set()); };
 
   const toggle = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const allOn = shown.length > 0 && shown.every((o) => sel.has(o.id));
@@ -211,6 +217,8 @@ export default function Orders({ orders, products = [], reload, notify }) {
     if ((s.tracking_no || '') === v) return;
     const { error } = await supabase.from('shipments').update({ tracking_no: v || null }).eq('id', s.id);
     if (error) return notify('송장 저장 실패: ' + error.message);
+    setSaved(s.id);
+    setTimeout(() => setSaved((x) => (x === s.id ? null : x)), 2500);
     if (v && order.status === '접수') await setStatus([order.id], '발송중');
     else { notify('송장번호 저장'); reload(); }
   }
@@ -286,15 +294,6 @@ export default function Orders({ orders, products = [], reload, notify }) {
   function copyRecipientLinks(o) {
     const lines = bySeq(o).map((s) => `· ${s.recipient_name}님: ${trackUrl(s.track_token)}`);
     copyMsg([`[${config.farmName}] 주문 ${o.id}번 받는 분별 배송 조회`, ...lines, '받는 분께 각자 링크를 보내 주세요.'].join('\n'));
-  }
-
-  async function purgeNow() {
-    if (!confirm('보관 기간(6개월)이 지난 발송완료·배송완료·취소 주문의 이름·연락처·주소를 지금 지울까요?\n지운 개인정보는 되돌릴 수 없어요. (주문번호·금액·상품·추천인 집계는 남아요)')) return;
-    const { data, error } = await supabase.rpc('purge_personal_data', { p_months: 6 });
-    if (error) return notify('정리 실패: ' + error.message);
-    notify(data ? `개인정보 ${data}건 파기했어요` : '정리할 주문이 없어요');
-    setSel(new Set());
-    reload();
   }
 
   // 택배사에서 받은 송장 엑셀 → 받는 사람 이름 + 전화번호로 배송지를 찾아 송장번호 입력
@@ -387,23 +386,29 @@ export default function Orders({ orders, products = [], reload, notify }) {
   return (
     <>
       <KakaoSdk />
-      <div className="stats">
-        <div className="stat"><div>발송 대기 (접수)</div><strong>{stats.ready}건</strong></div>
-        <div className="stat">
-          <div>포장할 박스</div><strong>{stats.boxes}박스</strong>
-          {stats.byProd.length > 0 && (
-            <ul className="stat-list">
-              {stats.byProd.map((b) => <li key={b.label}><span>{b.label}</span><b>{b.qty}박스</b></li>)}
-            </ul>
-          )}
-        </div>
-        <div className="stat"><div>미입금</div><strong>{stats.unpaid}건</strong><div>{won(stats.unpaidWon)}</div></div>
+      {/* 오늘 할 일: 누르면 그 주문만 목록에 남음 */}
+      <div className="todo">
+        <button type="button" className="todo-tile t-unpaid" aria-pressed={filter === UNPAID} onClick={() => pick(UNPAID)}>
+          <span>입금 확인 대기</span><strong className="num">{stats.unpaid}건</strong><small className="num">{won(stats.unpaidWon)}</small>
+        </button>
+        <button type="button" className="todo-tile t-ready" aria-pressed={filter === '접수'} onClick={() => pick('접수')}>
+          <span>발송 대기 (접수)</span><strong className="num">{stats.ready}건</strong><small className="num">포장 {stats.boxes}박스</small>
+        </button>
+        <button type="button" className="todo-tile t-ship" aria-pressed={filter === '발송중'} onClick={() => pick('발송중')}>
+          <span>발송중</span><strong className="num">{orders.filter((o) => o.status === '발송중').length}건</strong>
+        </button>
+        <button type="button" className="todo-tile t-share" aria-pressed={filter === NOSHARE} title={SHARE_TIP} onClick={() => pick(NOSHARE)}>
+          <span>배송 안내 안 보냄</span><strong className="num">{orders.filter(needsShare).length}건</strong>
+        </button>
       </div>
-
-      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        <span className="muted">{config.retention} 지난 주문은 매일 새벽 3시에 자동으로 정리돼요.</span>
-        <button className="btn" onClick={purgeNow}>보관 기간 지난 개인정보 지금 정리</button>
-      </div>
+      {stats.byProd.length > 0 && (
+        <details className="boxes">
+          <summary>포장할 박스 상품별 보기 ({stats.boxes}박스)</summary>
+          <ul className="stat-list">
+            {stats.byProd.map((b) => <li key={b.label}><span>{b.label}</span><b className="num">{b.qty}박스</b></li>)}
+          </ul>
+        </details>
+      )}
 
       {showDeposits && <Deposits orders={orders} reload={reload} notify={notify} onClose={() => setShowDeposits(false)} />}
 
@@ -433,66 +438,54 @@ export default function Orders({ orders, products = [], reload, notify }) {
 
       <section className="panel">
         <div className="panel-head">
-          <h2>주문 목록</h2>
-          <div className="chips">
+          <div className="ph-row">
+            <h2>주문 목록 <span className="muted num">{shown.length}건</span></h2>
+            <input aria-label="검색" type="search" className="small-input ph-search" placeholder="이름·연락처·주소·송장·추천인 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+            <select aria-label="정렬" className="small-input" value={sort} onChange={(e) => setSort(e.target.value)}>
+              <option value="new">최신 주문 먼저</option>
+              <option value="old">오래된 주문 먼저</option>
+            </select>
+          </div>
+          <div className="chips chips-scroll">
             {FILTERS.map((f) => (
-              <button key={f} className="chip" aria-pressed={filter === f} onClick={() => { setFilter(f); setSel(new Set()); }}>
+              <button key={f} className="chip" aria-pressed={filter === f} onClick={() => pick(f)}>
                 {f}{f !== '전체' && ` ${orders.filter((o) => o.status === f).length}`}
               </button>
             ))}
-            <button className="chip" aria-pressed={filter === UNPAID} onClick={() => { setFilter(UNPAID); setSel(new Set()); }}>
+            <button className="chip" aria-pressed={filter === UNPAID} onClick={() => pick(UNPAID)}>
               {UNPAID} {orders.filter(isUnpaid).length}
             </button>
-            <button className="chip" aria-pressed={filter === DUP} onClick={() => { setFilter(DUP); setSel(new Set()); }}>
+            <button className="chip" aria-pressed={filter === DUP} onClick={() => pick(DUP)}>
               {DUP} {dup.orderIds.size}
             </button>
-            <button className="chip" aria-pressed={filter === NOSHARE} title={SHARE_TIP} onClick={() => { setFilter(NOSHARE); setSel(new Set()); }}>
+            <button className="chip" aria-pressed={filter === NOSHARE} title={SHARE_TIP} onClick={() => pick(NOSHARE)}>
               {NOSHARE} {orders.filter(needsShare).length}
             </button>
           </div>
-          <input aria-label="검색" type="search" className="small-input" placeholder="이름·연락처·주소·송장·추천인" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 220, maxWidth: '100%' }} />
-          <select aria-label="정렬" className="small-input" value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="new">최신 주문 먼저</option>
-            <option value="old">오래된 주문 먼저</option>
-          </select>
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="ph-tools">
             <button className="btn" onClick={() => setShowDeposits((v) => !v)}>입금 내역으로 입금확인</button>
             <button className="btn" onClick={() => fileRef.current?.click()}>송장 엑셀 업로드</button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={uploadTracking} />
-          </div>
-          <div style={{ width: '100%', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}>
-            <span className="muted">주문일</span>
-            <input className="small-input" type="date" aria-label="엑셀 주문일 시작" value={from} onChange={(e) => setFrom(e.target.value)} />
-            <span>~</span>
-            <input className="small-input" type="date" aria-label="엑셀 주문일 끝" value={to} onChange={(e) => setTo(e.target.value)} />
-            <button className="chip" onClick={() => quick(kstToday(), kstToday())}>오늘</button>
-            <button className="chip" onClick={() => quick(addDays(kstToday(), -1), addDays(kstToday(), -1))}>어제</button>
-            <button className="chip" onClick={() => quick(addDays(kstToday(), -6), kstToday())}>최근 7일</button>
-            {(from || to) && <button className="btn-text" onClick={() => quick('', '')}>기간 지우기</button>}
-            <label className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input type="checkbox" checked={withShipped} onChange={(e) => setWithShipped(e.target.checked)} /> 이미 발송한 주문도 포함
-            </label>
             <button className="btn btn-primary" onClick={exportExcel}>
               롯데택배 엑셀 ({excel.label})
             </button>
+            <details className="ph-range" open={!!(from || to || withShipped) || undefined}>
+              <summary>엑셀 기간 정하기</summary>
+              <div className="ph-range-body">
+                <input className="small-input" type="date" aria-label="엑셀 주문일 시작" value={from} onChange={(e) => setFrom(e.target.value)} />
+                <span>~</span>
+                <input className="small-input" type="date" aria-label="엑셀 주문일 끝" value={to} onChange={(e) => setTo(e.target.value)} />
+                <button className="chip" onClick={() => quick(kstToday(), kstToday())}>오늘</button>
+                <button className="chip" onClick={() => quick(addDays(kstToday(), -1), addDays(kstToday(), -1))}>어제</button>
+                <button className="chip" onClick={() => quick(addDays(kstToday(), -6), kstToday())}>최근 7일</button>
+                {(from || to) && <button className="btn-text" onClick={() => quick('', '')}>기간 지우기</button>}
+                <label className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input type="checkbox" checked={withShipped} onChange={(e) => setWithShipped(e.target.checked)} /> 이미 발송한 주문도 포함
+                </label>
+              </div>
+            </details>
           </div>
         </div>
-
-        {sel.size > 0 && (
-          <div className="actions">
-            <b>선택 {sel.size}건</b>
-            <button className="btn btn-primary" onClick={() => setStatus(ids, '발송중')}>발송중</button>
-            <button className="btn" onClick={() => setStatus(ids, '발송완료')}>발송완료</button>
-            <button className="btn" onClick={() => setStatus(ids, '배송완료')}>배송완료</button>
-            <button className="btn" onClick={() => setStatus(ids, '접수')}>접수로 되돌리기</button>
-            <button className="btn" onClick={() => setStatus(ids, '취소')}>취소</button>
-            <button className="btn" onClick={() => setPaid(ids, true)}>입금확인 체크</button>
-            <button className="btn" onClick={() => setPaid(ids, false)}>입금확인 해제</button>
-            <button className="btn" onClick={mergeSelected} disabled={sel.size < 2} title="가장 작은 주문번호로 배송지를 모아요">주문 합치기</button>
-            {/* 되돌릴 수 없는 삭제는 다른 버튼과 떨어뜨려 맨 오른쪽에 */}
-            <button type="button" className="btn btn-danger" style={{ marginLeft: 'auto' }} onClick={deleteSelected}>선택 {sel.size}건 삭제</button>
-          </div>
-        )}
 
         <div className="scroll">
           <table className="grid orders">
@@ -510,11 +503,11 @@ export default function Orders({ orders, products = [], reload, notify }) {
             </thead>
             <tbody>
               {shown.map((o) => (
-                <tr key={o.id}>
+                <tr key={o.id} className={rowTone(o)}>
                   <td><input type="checkbox" aria-label={`${o.id} 선택`} checked={sel.has(o.id)} onChange={() => toggle(o.id)} /></td>
                   <td className="nowrap o-id">
-                    <b>{o.id}</b><div className="muted">{date(o.created_at)}</div>
-                    {!o.purged_at && <button type="button" className="btn" style={{ ...MINI, marginTop: 6 }} onClick={() => setEditOrder(o.id)}>고치기</button>}
+                    <b className="num">{o.id}</b><div className="muted num" title={date(o.created_at)}>{shortDate(o.created_at)}</div>
+                    {!o.purged_at && <button type="button" className="btn btn-sm o-edit" onClick={() => setEditOrder(o.id)}>고치기</button>}
                   </td>
                   <td className="nowrap o-buyer">
                     {o.purged_at ? (
@@ -535,17 +528,23 @@ export default function Orders({ orders, products = [], reload, notify }) {
                       </>
                     )}
                     {canShare(o) && (
-                      <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          <button type="button" style={KAKAO_MINI} title={SHARE_TIP} onClick={() => shareOrder(o)}>주문 안내 카톡</button>
-                          <button type="button" className="btn" style={MINI} onClick={() => copyMsg(`${orderText(o)}\n주문 조회: ${siteOrigin()}/lookup`)}>문구 복사</button>
-                        </div>
-                        {o.order_shared_at && <span className="muted" style={{ fontSize: 12 }} title={SHARE_TIP}>주문 안내 보냄 {md(kstDate(o.order_shared_at))}</span>}
-                        {(o.shipments || []).length > 1 && (
-                          <button type="button" className="btn" style={MINI} title="받는 분별 이름과 배송 조회 링크를 한 줄씩 모아 복사해요" onClick={() => copyRecipientLinks(o)}>
-                            주문자에게 배송 안내
-                          </button>
-                        )}
+                      // 주문 안내 카톡은 아직 안 보냈을 때만 크게, 보낸 뒤에는 '더보기' 안으로
+                      <div className="o-share">
+                        {o.order_shared_at
+                          ? <span className="muted sent" title={SHARE_TIP}>✓ 주문 안내 보냄 {md(kstDate(o.order_shared_at))}</span>
+                          : <button type="button" className="btn btn-sm btn-kakao" title={SHARE_TIP} onClick={() => shareOrder(o)}>주문 안내 카톡</button>}
+                        <details className="more">
+                          <summary>더보기</summary>
+                          <div className="more-menu">
+                            {o.order_shared_at && <button type="button" className="btn btn-sm btn-kakao" onClick={() => shareOrder(o)}>주문 안내 다시 보내기</button>}
+                            <button type="button" className="btn btn-sm" onClick={() => copyMsg(`${orderText(o)}\n주문 조회: ${siteOrigin()}/lookup`)}>주문 안내 문구 복사</button>
+                            {(o.shipments || []).length > 1 && (
+                              <button type="button" className="btn btn-sm" title="받는 분별 이름과 배송 조회 링크를 한 줄씩 모아 복사해요" onClick={() => copyRecipientLinks(o)}>
+                                주문자에게 받는 분별 링크 복사
+                              </button>
+                            )}
+                          </div>
+                        </details>
                       </div>
                     )}
                   </td>
@@ -575,23 +574,26 @@ export default function Orders({ orders, products = [], reload, notify }) {
                       </div>
                     ))}
                   </td>
-                  <td className="nowrap o-amt" data-label="금액">{won(o.total_price)}<div className="muted">{boxesOf(o)}박스</div></td>
+                  <td className="nowrap o-amt num" data-label="금액"><b>{won(o.total_price)}</b><div className="muted">{boxesOf(o)}박스</div></td>
                   <td className="nowrap o-st" data-label="상태">
                     <StatusPill status={o.status} />
                     {NEXT[o.status] && !o.purged_at && (
                       <div style={{ marginTop: 6 }}>
-                        <button className="btn" style={{ height: 34, fontSize: 13, padding: '0 10px' }} onClick={() => setStatus([o.id], NEXT[o.status])}>
+                        <button className="btn btn-sm" onClick={() => setStatus([o.id], NEXT[o.status])}>
                           → {NEXT[o.status]}
                         </button>
                       </div>
                     )}
                   </td>
                   <td className="nowrap o-paid" data-label="입금확인">
-                    <input
-                      type="checkbox" aria-label={`${o.id} 입금확인`} checked={!!o.paid_at}
-                      onChange={(e) => setPaid([o.id], e.target.checked)} style={{ width: 20, height: 20 }}
-                    />
-                    {o.paid_at && <div className="muted" style={{ fontSize: 12 }}>{date(o.paid_at)}</div>}
+                    <label className={o.paid_at ? 'paid-box on' : isUnpaid(o) ? 'paid-box unpaid' : 'paid-box'}>
+                      <input
+                        type="checkbox" aria-label={`${o.id} 입금확인`} checked={!!o.paid_at}
+                        onChange={(e) => setPaid([o.id], e.target.checked)}
+                      />
+                      <span>{o.paid_at ? '입금됨' : isUnpaid(o) ? '미입금' : '입금'}</span>
+                    </label>
+                    {o.paid_at && <div className="muted num" style={{ fontSize: 12 }} title={date(o.paid_at)}>{shortDate(o.paid_at)}</div>}
                   </td>
                   <td className="o-trk" data-label="송장번호">
                     {[...(o.shipments || [])].sort((a, b) => a.seq - b.seq).map((s) => {
@@ -599,19 +601,24 @@ export default function Orders({ orders, products = [], reload, notify }) {
                       const locked = o.status === '취소' || !!o.purged_at;
                       // 송장이 있는 배송지: 받는 분께 배송 조회 링크 보내기
                       const share = nos.length > 0 && canShare(o) && s.track_token && (
-                        <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2, alignItems: 'flex-start' }}>
-                          <div style={{ display: 'flex', gap: 4 }}>
-                            <button type="button" style={KAKAO_MINI} title={SHARE_TIP} onClick={() => shareShip(o, s)}>배송 안내 카톡</button>
-                            <button type="button" className="btn" style={MINI} onClick={() => copyMsg(`${shipText(o, s)}\n배송 조회: ${trackUrl(s.track_token)}`)}>문구 복사</button>
-                          </div>
-                          {s.share_sent_at && <span className="muted" style={{ fontSize: 12 }} title={SHARE_TIP}>배송 안내 보냄 {md(kstDate(s.share_sent_at))}</span>}
+                        <div className="o-share">
+                          {s.share_sent_at
+                            ? <span className="muted sent" title={SHARE_TIP}>✓ 배송 안내 보냄 {md(kstDate(s.share_sent_at))}</span>
+                            : <button type="button" className="btn btn-sm btn-kakao" title={SHARE_TIP} onClick={() => shareShip(o, s)}>배송 안내 카톡</button>}
+                          <details className="more">
+                            <summary>더보기</summary>
+                            <div className="more-menu">
+                              {s.share_sent_at && <button type="button" className="btn btn-sm btn-kakao" onClick={() => shareShip(o, s)}>배송 안내 다시 보내기</button>}
+                              <button type="button" className="btn btn-sm" onClick={() => copyMsg(`${shipText(o, s)}\n배송 조회: ${trackUrl(s.track_token)}`)}>배송 안내 문구 복사</button>
+                            </div>
+                          </details>
                         </div>
                       );
                       // 송장이 여러 개면 한 줄에 하나씩 보여주고, "고치기"를 누르면 쉼표로 이은 입력칸
                       if (nos.length > 1 && editing !== s.id) {
                         return (
                           <div className="ship-line" key={s.id}>
-                            {nos.map((no) => <span key={no} className="nowrap" style={{ fontSize: 13 }}>{no}</span>)}
+                            {nos.map((no) => <span key={no} className="nowrap num" style={{ fontSize: 14 }}>{no}</span>)}
                             {!locked && <button className="btn-text" style={{ alignSelf: 'flex-start', fontSize: 13 }} onClick={() => setEditing(s.id)}>고치기</button>}
                             {share}
                           </div>
@@ -629,6 +636,7 @@ export default function Orders({ orders, products = [], reload, notify }) {
                             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                             disabled={locked}
                           />
+                          {saved === s.id && <span className="saved" role="status">저장됨 ✓</span>}
                           {share}
                         </div>
                       );
@@ -642,11 +650,28 @@ export default function Orders({ orders, products = [], reload, notify }) {
             </tbody>
           </table>
         </div>
-        <div className="panel-foot">
+        {sel.size > 0 && (
+          <div className="actions sel-bar" role="region" aria-label="선택한 주문 처리">
+            <b>선택 {sel.size}건</b>
+            <button className="btn btn-primary" onClick={() => setStatus(ids, '발송중')}>발송중</button>
+            <button className="btn" onClick={() => setStatus(ids, '발송완료')}>발송완료</button>
+            <button className="btn" onClick={() => setStatus(ids, '배송완료')}>배송완료</button>
+            <button className="btn" onClick={() => setStatus(ids, '접수')}>접수로 되돌리기</button>
+            <button className="btn" onClick={() => setStatus(ids, '취소')}>취소</button>
+            <button className="btn" onClick={() => setPaid(ids, true)}>입금확인 체크</button>
+            <button className="btn" onClick={() => setPaid(ids, false)}>입금확인 해제</button>
+            <button className="btn" onClick={mergeSelected} disabled={sel.size < 2} title="가장 작은 주문번호로 배송지를 모아요">주문 합치기</button>
+            {/* 되돌릴 수 없는 삭제는 다른 버튼과 떨어뜨려 맨 오른쪽에 */}
+            <button type="button" className="btn btn-danger" style={{ marginLeft: 'auto' }} onClick={deleteSelected}>선택 {sel.size}건 삭제</button>
+          </div>
+        )}
+
+        <details className="panel-foot">
+          <summary>엑셀·송장 도움말</summary>
           엑셀은 받는 분 한 곳·상품 한 종류당 한 줄이고, A열(주문번호)은 빈칸으로 나가요. 추천인은 엑셀에 포함되지 않아요.
           택배사에서 송장번호를 붙여 돌려준 엑셀을 그대로 &quot;송장 엑셀 업로드&quot;로 올리면 받는 사람 이름 + 전화번호로 배송지를 찾아 송장이 들어가요(박스마다 송장 하나).
           못 찾은 건 표의 송장 칸에 직접 넣으면 되고, 여러 개는 쉼표로 구분해요. 송장이 들어가면 접수 주문이 자동으로 발송중이 돼요. 입금 여부는 배송과 따로 체크해요.
-        </div>
+        </details>
       </section>
 
       {editOrder && orders.find((o) => o.id === editOrder) && (

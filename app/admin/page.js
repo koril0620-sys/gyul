@@ -110,6 +110,15 @@ export default function AdminPage() {
     reload();
   }
 
+  // 보관 기간 지난 개인정보 지금 정리 (가끔 쓰는 기능이라 설정 메뉴로 옮김)
+  async function purgeNow() {
+    if (!confirm('보관 기간(6개월)이 지난 발송완료·배송완료·취소 주문의 이름·연락처·주소를 지금 지울까요?\n지운 개인정보는 되돌릴 수 없어요. (주문번호·금액·상품·추천인 집계는 남아요)')) return;
+    const { data, error } = await supabase.rpc('purge_personal_data', { p_months: 6 });
+    if (error) return notify('정리 실패: ' + error.message);
+    notify(data ? `개인정보 ${data}건 파기했어요` : '정리할 주문이 없어요');
+    reload();
+  }
+
   if (session === undefined) return null;
   if (!session) return <Login />;
 
@@ -124,7 +133,7 @@ export default function AdminPage() {
         </nav>
         <div className="right">
           {!seasonStart && <span style={{ color: 'var(--accent-text)', fontWeight: 700 }}>시즌 시작일을 정해 주세요</span>}
-          {loadedAt && <span className="muted" title="화면을 보고 있으면 1분마다 자동으로 새로 불러와요">{loadedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준</span>}
+          {loadedAt && <span className="muted hide-sm" title="화면을 보고 있으면 1분마다 자동으로 새로 불러와요">{loadedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준</span>}
           <button className="btn" style={{ height: 36 }} onClick={reload}>새로고침</button>
           <button className="btn" style={{ height: 36 }} aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
             {kakaoWarn && <span title="카톡 알림을 확인해 주세요" style={{ color: '#C4320A' }}>● </span>}설정 {menu ? '▴' : '▾'}
@@ -146,11 +155,19 @@ export default function AdminPage() {
               <button className="btn" style={{ height: 36 }} onClick={startSeason}>{seasonStart ? '새 시즌 시작' : '시즌 시작'}</button>
             </div>
             <div className="topmenu-row">
+              <b>개인정보</b>
+              <span className="muted">{config.retention} 지난 주문은 매일 새벽 3시에 자동으로 정리돼요.</span>
+              <button className="btn" style={{ height: 36 }} onClick={purgeNow}>지금 정리</button>
+            </div>
+            <div className="topmenu-row">
               <button className="btn-text" onClick={() => supabase.auth.signOut()}>로그아웃</button>
             </div>
           </div>
         )}
       </header>
+      {kakaoWarn && !menu && (
+        <button type="button" className="warn-bar" onClick={() => setMenu(true)}>카톡 새 주문 알림을 확인해 주세요 (눌러서 설정 열기)</button>
+      )}
       <main className="container">
         {tab === 'orders' && <Orders orders={seasonOrders} products={products} reload={reload} notify={notify} />}
         {tab === 'referrals' && <Referrals orders={seasonOrders} products={products} reload={reload} notify={notify} />}

@@ -5,7 +5,7 @@ import Script from 'next/script';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { config } from '@/lib/config';
-import { won, productLabel } from '@/lib/format';
+import { won, productLabel, typePhone } from '@/lib/format';
 import { isFarmPhone } from '@/lib/messages';
 import { KakaoSdk, shareText, orderMessage, recipientMessage, trackUrl, siteOrigin, accountNumber } from '@/lib/kakaoShare';
 import CopyButton from '@/components/CopyButton';
@@ -21,6 +21,7 @@ export default function OrderPage() {
   const [shipments, setShipments] = useState([emptyShipment()]);
   const [agree, setAgree] = useState(false);
   const [error, setError] = useState('');
+  const [errs, setErrs] = useState({}); // 칸별 오류 문구 (칸 id → 문구)
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(null);
 
@@ -45,9 +46,14 @@ export default function OrderPage() {
     return { boxes, kg, total };
   }, [shipments, products]);
 
+  const clearErr = (...keys) => setErrs((e) => {
+    if (!keys.some((k) => e[k])) return e;
+    const n = { ...e }; keys.forEach((k) => delete n[k]); return n;
+  });
   const updateShip = (i, patch) =>
     setShipments((arr) => arr.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
-  const changeQty = (i, pid, d) =>
+  const changeQty = (i, pid, d) => {
+    clearErr(`items${i}`);
     setShipments((arr) =>
       arr.map((s, idx) => {
         if (idx !== i) return s;
@@ -55,26 +61,40 @@ export default function OrderPage() {
         return { ...s, qty: { ...s.qty, [pid]: q } };
       })
     );
+  };
 
   function openPostcode(i) {
     // 새 주소(kakaocdn)는 window.kakao.Postcode, 예전 이름 window.daum.Postcode 도 대비
     const Postcode = window.kakao?.Postcode || window.daum?.Postcode;
     if (!Postcode) { setError('주소 검색을 불러오는 중이에요. 잠시 후 다시 눌러 주세요.'); return; }
     new Postcode({
-      oncomplete: (d) => updateShip(i, { zipcode: d.zonecode, address1: d.roadAddress || d.jibunAddress }),
+      oncomplete: (d) => { clearErr(`addr${i}`); updateShip(i, { zipcode: d.zonecode, address1: d.roadAddress || d.jibunAddress }); },
     }).open();
   }
 
   async function submit(e) {
     e.preventDefault();
     setError('');
-    if (!buyer.name.trim() || buyer.phone.replace(/\D/g, '').length < 9) return setError('주문하시는 분 이름과 연락처를 입력해 주세요.');
-    for (const [i, s] of shipments.entries()) {
-      if (!s.recipient_name.trim() || !s.recipient_phone.trim()) return setError(`받는 분 ${i + 1}의 이름과 연락처를 입력해 주세요.`);
-      if (!s.address1) return setError(`받는 분 ${i + 1}의 주소를 검색해 주세요.`);
-      if (!Object.values(s.qty).some((q) => q > 0)) return setError(`받는 분 ${i + 1}에게 보낼 상품을 골라 주세요.`);
+    // 비어 있거나 잘못된 칸을 모두 찾아 칸 바로 아래에 알려 주고, 첫 칸으로 화면을 옮김
+    const bad = {};
+    if (!buyer.name.trim()) bad.buyer = '주문하시는 분 이름을 써 주세요.';
+    if (buyer.phone.replace(/\D/g, '').length < 9) bad.phone = '연락처를 끝까지 써 주세요.';
+    shipments.forEach((s, i) => {
+      if (!s.recipient_name.trim()) bad[`rn${i}`] = '받는 분 이름을 써 주세요.';
+      if (s.recipient_phone.replace(/\D/g, '').length < 9) bad[`rp${i}`] = '받는 분 연락처를 끝까지 써 주세요.';
+      if (!s.address1) bad[`addr${i}`] = '주소 검색 버튼을 눌러 주소를 골라 주세요.';
+      if (!Object.values(s.qty).some((q) => q > 0)) bad[`items${i}`] = '보낼 상품의 수량을 + 버튼으로 골라 주세요.';
+    });
+    if (!agree) bad.agree = '개인정보 수집에 동의해 주세요.';
+    setErrs(bad);
+    const first = Object.keys(bad)[0];
+    if (first) {
+      setError('빨간 글씨로 표시한 칸을 확인해 주세요.');
+      const el = document.getElementById(first);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (el?.tagName === 'INPUT' && !el.readOnly) el.focus({ preventScroll: true });
+      return;
     }
-    if (!agree) return setError('개인정보 수집에 동의해 주세요.');
 
     setSending(true);
     const payload = {
@@ -118,16 +138,18 @@ export default function OrderPage() {
         <nav><Link href="/lookup">이미 주문하셨나요? 주문 조회 →</Link></nav>
       </header>
 
-      <form className="wrap" onSubmit={submit} noValidate>
+      <form className="wrap" style={{ paddingBottom: 0 }} onSubmit={submit} noValidate>
         <section className="card">
           <h2>주문하시는 분</h2>
           <div className="field">
             <label htmlFor="buyer">이름</label>
-            <input id="buyer" className="input" value={buyer.name} onChange={(e) => setBuyer({ ...buyer, name: e.target.value })} placeholder="홍길동" autoComplete="name" />
+            <input id="buyer" className="input" value={buyer.name} aria-invalid={!!errs.buyer} onChange={(e) => { clearErr('buyer'); setBuyer({ ...buyer, name: e.target.value }); }} placeholder="홍길동" autoComplete="name" />
+            <FieldError msg={errs.buyer} />
           </div>
           <div className="field">
             <label htmlFor="phone">연락처</label>
-            <input id="phone" className="input" inputMode="tel" value={buyer.phone} onChange={(e) => setBuyer({ ...buyer, phone: e.target.value })} placeholder="010-0000-0000" autoComplete="tel" />
+            <input id="phone" className="input num" inputMode="tel" value={buyer.phone} aria-invalid={!!errs.phone} onChange={(e) => { clearErr('phone'); setBuyer({ ...buyer, phone: typePhone(e.target.value) }); }} placeholder="010-0000-0000" autoComplete="tel" />
+            <FieldError msg={errs.phone} />
           </div>
           <div className="field">
             <label htmlFor="payer">입금자명 <span>(주문자와 다를 때)</span></label>
@@ -142,8 +164,8 @@ export default function OrderPage() {
               <h2>받는 분 {i + 1}</h2>
               <div>
                 {i === 0 && (
-                  <button type="button" className="btn-text" onClick={() => updateShip(0, { recipient_name: buyer.name, recipient_phone: buyer.phone })}>
-                    주문자와 같음
+                  <button type="button" className="btn-same" onClick={() => { clearErr('rn0', 'rp0'); updateShip(0, { recipient_name: buyer.name, recipient_phone: buyer.phone }); }}>
+                    주문자와 같아요
                   </button>
                 )}
                 {i > 0 && (
@@ -155,30 +177,33 @@ export default function OrderPage() {
             </div>
             <div className="field">
               <label htmlFor={`rn${i}`}>이름</label>
-              <input id={`rn${i}`} className="input" value={s.recipient_name} onChange={(e) => updateShip(i, { recipient_name: e.target.value })} placeholder="받는 분" />
+              <input id={`rn${i}`} className="input" value={s.recipient_name} aria-invalid={!!errs[`rn${i}`]} onChange={(e) => { clearErr(`rn${i}`); updateShip(i, { recipient_name: e.target.value }); }} placeholder="받는 분" />
+              <FieldError msg={errs[`rn${i}`]} />
             </div>
             <div className="field">
               <label htmlFor={`rp${i}`}>연락처</label>
-              <input id={`rp${i}`} className="input" inputMode="tel" value={s.recipient_phone} onChange={(e) => updateShip(i, { recipient_phone: e.target.value })} placeholder="010-0000-0000" />
+              <input id={`rp${i}`} className="input num" inputMode="tel" value={s.recipient_phone} aria-invalid={!!errs[`rp${i}`]} onChange={(e) => { clearErr(`rp${i}`); updateShip(i, { recipient_phone: typePhone(e.target.value) }); }} placeholder="010-0000-0000" />
+              <FieldError msg={errs[`rp${i}`]} />
             </div>
             <div className="field">
               <span className="label">주소</span>
               <div className="addr-row">
                 <input aria-label="우편번호" className="input" value={s.zipcode} readOnly placeholder="우편번호" />
-                <button type="button" className="btn" style={{ flex: 1 }} onClick={() => openPostcode(i)}>주소 검색</button>
+                <button type="button" id={`addr${i}`} className="btn" style={{ flex: 1 }} onClick={() => openPostcode(i)}>주소 검색</button>
               </div>
-              <input aria-label="기본주소" className="input" value={s.address1} readOnly placeholder="도로명 주소 (검색하면 자동 입력)" onClick={() => !s.address1 && openPostcode(i)} />
+              <input aria-label="기본주소" className="input" value={s.address1} aria-invalid={!!errs[`addr${i}`]} readOnly placeholder="도로명 주소 (검색하면 자동 입력)" onClick={() => !s.address1 && openPostcode(i)} />
               <input aria-label="상세주소" className="input" value={s.address2} onChange={(e) => updateShip(i, { address2: e.target.value })} placeholder="상세주소 (동·호수)" />
+              <FieldError msg={errs[`addr${i}`]} />
             </div>
             <div className="field">
-              <span className="label">상품 선택</span>
+              <span className="label" id={`items${i}`}>상품 선택</span>
               {loading && <div className="muted">상품 불러오는 중…</div>}
               {!loading && products.length === 0 && <div className="muted">지금은 판매 중인 상품이 없어요.</div>}
               {products.map((p) => (
-                <div className="product" key={p.id}>
+                <div className={s.qty[p.id] ? 'product on' : 'product'} key={p.id}>
                   <div className="info">
                     <div className="name">{p.name}</div>
-                    <div className="meta">{Number(p.weight_kg)}kg · {won(p.price)}</div>
+                    <div className="meta num">{Number(p.weight_kg)}kg · {won(p.price)}</div>
                   </div>
                   <div className="stepper">
                     <button type="button" aria-label={`${productLabel(p)} 빼기`} onClick={() => changeQty(i, p.id, -1)} disabled={!s.qty[p.id]}>−</button>
@@ -187,6 +212,7 @@ export default function OrderPage() {
                   </div>
                 </div>
               ))}
+              <FieldError msg={errs[`items${i}`]} />
             </div>
             <div className="field">
               <label htmlFor={`memo${i}`}>배송 메모</label>
@@ -208,16 +234,22 @@ export default function OrderPage() {
           <div className="note">{`입금 계좌: ${config.bankInfo}\n주문 순서대로 발송해요.`}</div>
         </section>
 
-        <label className="consent">
-          <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-          <span>배송을 위해 이름·연락처·주소를 수집하고, {config.retention} 뒤 파기하는 데 동의합니다. (필수)</span>
-        </label>
+        <div className="field">
+          <label className="consent" style={errs.agree ? { border: '2px solid var(--danger)' } : undefined}>
+            <input id="agree" type="checkbox" checked={agree} onChange={(e) => { clearErr('agree'); setAgree(e.target.checked); }} />
+            <span>배송을 위해 이름·연락처·주소를 수집하고, {config.retention} 뒤 파기하는 데 동의합니다. (필수)</span>
+          </label>
+          <FieldError msg={errs.agree} />
+        </div>
 
-        {error && <div className="error" role="alert">{error}</div>}
-
-        <button type="submit" className="btn btn-primary btn-big" disabled={sending}>
-          {sending ? '접수 중…' : `${won(summary.total)} 주문하기`}
-        </button>
+        {/* 화면 아래에 붙어 따라오는 합계 + 주문 버튼 */}
+        <div className="order-bar">
+          {error && <div className="error" role="alert">{error}</div>}
+          <div className="bar-sum"><span>{summary.boxes}박스 · 받는 분 {shipments.length}곳</span><strong className="num">{won(summary.total)}</strong></div>
+          <button type="submit" className="btn btn-primary btn-big" disabled={sending}>
+            {sending ? '접수 중…' : '주문하기'}
+          </button>
+        </div>
       </form>
     </main>
   );
@@ -247,6 +279,7 @@ function OrderDone({ done }) {
       </header>
       <div className="wrap">
         <section className="card">
+          <h2 className="todo-step"><span className="no">1</span>입금해 주세요</h2>
           <div className="total done-big"><span>주문번호</span><strong>{done.order_id}</strong></div>
           <div className="total done-big"><span>입금하실 금액</span><strong>{won(done.total_price)}</strong></div>
           <div className="hr" />
@@ -261,6 +294,9 @@ function OrderDone({ done }) {
           <p className="muted" style={{ margin: 0, textAlign: 'center' }}>나와의 채팅에 보내 두면 계좌번호를 다시 찾기 쉬워요</p>
         </section>
 
+        {ships.length > 0 && (
+          <h2 className="todo-step" style={{ fontSize: 'var(--fs-title)' }}><span className="no">2</span>받는 분께 배송 조회 링크를 보내 주세요</h2>
+        )}
         {ships.map((s) => <RecipientCard key={s.seq} s={s} order={order} />)}
 
         <Link href="/lookup" className="btn btn-primary btn-big" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>
@@ -278,7 +314,6 @@ function RecipientCard({ s, order }) {
     <section className="card">
       <h2>{s.recipient_name}님께</h2>
       <div>{(s.items || []).map((it) => `${it.name} ${Number(it.weight_kg)}kg × ${it.qty}`).join(', ')}</div>
-      <div className="done-link">{url}</div>
       <div className="btn-row">
         <button
           type="button" className="btn btn-kakao"
@@ -288,7 +323,7 @@ function RecipientCard({ s, order }) {
         </button>
         <CopyButton text={url} label="링크 복사" />
       </div>
-      <p className="muted" style={{ margin: 0 }}>받는 분께 이 링크를 보내 두시면, 발송 후 송장번호가 자동으로 보여요.</p>
+      <p className="muted" style={{ margin: 0 }}>받는 분이 이 링크를 누르면 발송 후 배송 위치를 볼 수 있어요.</p>
     </section>
   );
 }
@@ -324,4 +359,9 @@ function ReferrerField({ value, onChange }) {
       )}
     </div>
   );
+}
+
+// 칸 바로 아래 빨간 오류 문구
+function FieldError({ msg }) {
+  return msg ? <p className="field-error" role="alert">{msg}</p> : null;
 }
