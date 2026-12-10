@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
-import { config, LOTTE_TRACKING_URL } from '@/lib/config';
+import { config, lotteLink, isMobileUA } from '@/lib/config';
 import { won, date, trackingList } from '@/lib/format';
 import StatusSteps, { StatusPill } from '@/components/StatusSteps';
 import CopyButton from '@/components/CopyButton';
@@ -17,6 +17,8 @@ export default function LookupPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState('');
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => setMobile(isMobileUA(navigator.userAgent)), []);
 
   async function search(e) {
     e.preventDefault();
@@ -75,17 +77,26 @@ export default function LookupPage() {
                 <div>{s.address1}</div>
                 <div>{(s.items || []).map((it) => `${it.name} ${Number(it.weight_kg)}kg × ${it.qty}`).join(', ')}</div>
                 {trackingList(s.tracking_no).length ? (
-                  // 박스마다 송장이 하나라 여러 개일 수 있음: 송장마다 한 줄, 배송 추적 링크는 한 번만
-                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {trackingList(s.tracking_no).map((no) => (
-                      <div key={no} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <span>롯데택배 <b>{no}</b></span>
-                        <button type="button" className="btn" style={{ height: 36, fontSize: 13 }} onClick={() => copy(no)}>
-                          {copied === no ? '복사됨' : '복사'}
-                        </button>
+                  // 박스마다 송장이 하나라 여러 개일 수 있음: 송장마다 "배송 위치 보기" 버튼 + 번호·복사
+                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {trackingList(s.tracking_no).map((no, i, all) => (
+                      <div key={no} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <a
+                          className="btn btn-primary btn-big"
+                          style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}
+                          href={lotteLink(no, mobile)} target="_blank" rel="noopener noreferrer"
+                        >
+                          {all.length > 1 ? `${i + 1}번 상자 배송 위치 보기` : '배송 위치 보기'}
+                        </a>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span>롯데택배 <b>{no}</b></span>
+                          <button type="button" className="btn" style={{ height: 36, fontSize: 13 }} onClick={() => copy(no)}>
+                            {copied === no ? '복사됨' : '복사'}
+                          </button>
+                        </div>
                       </div>
                     ))}
-                    <a href={LOTTE_TRACKING_URL} target="_blank" rel="noreferrer">배송 추적</a>
+                    <div>버튼을 누르면 롯데택배 화면에서 지금 어디쯤인지 보여요.</div>
                   </div>
                 ) : (
                   <div style={{ marginTop: 6 }}>송장번호는 발송하면 여기에 나와요.</div>
