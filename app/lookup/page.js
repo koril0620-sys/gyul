@@ -100,11 +100,8 @@ export default function LookupPage() {
                   <div style={{ marginTop: 6 }}>송장번호는 발송하면 여기에 나와요.</div>
                 )}
                 {s.track_token && (
-                  // 받는 분께 보낼 배송 조회 링크
+                  // 받는 분께 보낼 배송 조회 링크 (주문자는 위 '배송 위치 보기'로 충분해서 화면 열기 버튼은 뺌)
                   <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <a href={`/t/${s.track_token}`} target="_blank" rel="noopener" className="btn" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none', color: 'var(--text)' }}>
-                      배송 조회 화면 열기
-                    </a>
                     <div className="btn-row">
                       <button
                         type="button" className="btn btn-kakao"
