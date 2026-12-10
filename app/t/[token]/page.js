@@ -1,8 +1,7 @@
 // 받는 분용 배송 조회 화면 (/t/<토큰>). 어르신이 보기 쉽게 큰 글씨·큰 버튼
 // get_tracking 은 배송지 하나만, 가린 이름·상품·송장·날짜만 돌려줌 (전화·주소·금액·입금 여부 없음)
 import { supabase } from '@/lib/supabase';
-import { headers } from 'next/headers';
-import { config, lotteLink, isMobileUA, FARM_PHONE } from '@/lib/config';
+import { config, lotteLink, FARM_PHONE } from '@/lib/config';
 import CopyButton from '@/components/CopyButton';
 
 export const dynamic = 'force-dynamic'; // 송장이 들어가면 바로 보이게 (정적 캐시 금지)
@@ -33,7 +32,6 @@ async function load(token) {
 export default async function TrackPage({ params }) {
   const { token } = await params;
   const t = await load(token);
-  const mobile = isMobileUA((await headers()).get('user-agent'));
 
   return (
     <main className="shop trk">
@@ -43,14 +41,14 @@ export default async function TrackPage({ params }) {
       <div className="trk-body">
         {!t && <p className="trk-msg">주소가 올바르지 않아요. 받으신 링크를 다시 눌러 주세요.</p>}
         {t?.error && <p className="trk-msg">지금은 불러오지 못했어요. 잠시 후 다시 눌러 주세요.</p>}
-        {t && !t.error && <Tracking t={t} mobile={mobile} />}
+        {t && !t.error && <Tracking t={t} />}
         <Footer />
       </div>
     </main>
   );
 }
 
-function Tracking({ t, mobile }) {
+function Tracking({ t }) {
   const nos = t.tracking_nos || [];
   const cancelled = t.status === '취소';
   const cur = STEPS.findIndex((s) => s.key === t.status);
@@ -88,7 +86,7 @@ function Tracking({ t, mobile }) {
           {nos.length > 0 ? (
             <section className="trk-ship">
               {nos.map((no, i) => (
-                <a key={no} className="trk-go" href={lotteLink(no, mobile)} target="_blank" rel="noopener noreferrer">
+                <a key={no} className="trk-go" href={lotteLink(no)} target="_blank" rel="noopener noreferrer">
                   {nos.length > 1 ? `${i + 1}번 상자 배송 위치 보기` : '배송 위치 보기'}
                 </a>
               ))}

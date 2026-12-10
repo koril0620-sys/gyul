@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
-import { config, lotteLink, isMobileUA } from '@/lib/config';
+import { config, lotteLink } from '@/lib/config';
 import { won, date, trackingList } from '@/lib/format';
 import StatusSteps, { StatusPill } from '@/components/StatusSteps';
 import CopyButton from '@/components/CopyButton';
@@ -17,8 +17,6 @@ export default function LookupPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState('');
-  const [mobile, setMobile] = useState(false);
-  useEffect(() => setMobile(isMobileUA(navigator.userAgent)), []);
 
   async function search(e) {
     e.preventDefault();
@@ -84,7 +82,7 @@ export default function LookupPage() {
                         <a
                           className="btn btn-primary btn-big"
                           style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}
-                          href={lotteLink(no, mobile)} target="_blank" rel="noopener noreferrer"
+                          href={lotteLink(no)} target="_blank" rel="noopener noreferrer"
                         >
                           {all.length > 1 ? `${i + 1}번 상자 배송 위치 보기` : '배송 위치 보기'}
                         </a>
