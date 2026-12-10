@@ -118,6 +118,69 @@ table.grid td.nowrap { white-space: nowrap; }
 .login { max-width: 360px; margin: 12vh auto; }
 .flash { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: #fff; padding: 12px 18px; border-radius: 10px; font-size: 14px; z-index: 50; max-width: 90vw; }
 
+.btn-danger { border: 0; background: #B42318; color: #fff; }
+.topmenu { width: 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px 0 4px; border-top: 1px solid var(--line); font-size: 14px; }
+.topmenu[hidden] { display: none; }
+.topmenu-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.topmenu-row > b { min-width: 120px; }
+.stat-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.stat-list li { display: flex; justify-content: space-between; gap: 8px; color: var(--sub); }
+.stat-list b { color: var(--text); }
+
+/* ---------- 입금 내역으로 입금확인 ---------- */
+.deposits .dep-input { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+.dep-paste { width: 100%; border: 1px solid var(--line2); border-radius: 8px; padding: 10px; font-size: 14px; resize: vertical; }
+.dep-result { padding: 0 18px 16px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
+.dep-sum { background: var(--accent-soft); border-radius: 10px; padding: 12px 14px; }
+.dep-group { display: flex; flex-direction: column; gap: 6px; }
+.dep-group h3 { font-size: 15px; }
+.dep-group summary { cursor: pointer; padding: 4px 0; }
+.dep-item { border-top: 1px solid var(--line); padding: 8px 0; }
+.dep-item > div + div { margin-top: 4px; }
+.dep-cands { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dep-waiting { max-height: 320px; overflow: auto; }
+
+/* ---------- 주문 고치기 창 ---------- */
+.modal-back { position: fixed; inset: 0; background: rgba(31, 26, 20, .45); z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 24px 12px; overflow: auto; }
+.modal { background: #fff; border-radius: 14px; width: 100%; max-width: 720px; display: flex; flex-direction: column; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.modal-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+.modal-foot { position: sticky; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 18px; display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; border-radius: 0 0 14px 14px; }
+.modal-foot > span { margin-right: auto; }
+.edit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.edit-ship { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; margin: 0; }
+.edit-ship legend { font-weight: 700; padding: 0 6px; }
+.edit-qty { display: flex; flex-direction: column; gap: 6px; }
+.edit-qty label { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--text); font-size: 15px; }
+
+/* ---------- 주문 표: 휴대폰에서는 주문마다 카드로 ---------- */
+@media (max-width: 767px) {
+  .topbar { padding: 10px 14px; gap: 8px 12px; }
+  .container { padding: 14px 10px; gap: 14px; }
+  .scroll:has(table.orders) { overflow: visible; }
+  table.grid.orders { min-width: 0; }
+  table.grid.orders thead { display: none; }
+  table.grid.orders, table.grid.orders tbody { display: block; width: 100%; }
+  table.grid.orders tr {
+    display: grid; grid-template-columns: 36px 1fr 1fr 1fr;
+    grid-template-areas: "chk id id id" "buy buy buy buy" "shp shp shp shp" "amt amt st paid" "trk trk trk trk";
+    border-top: 8px solid var(--soft); padding: 6px 0 10px;
+  }
+  table.grid.orders td { border: 0; padding: 6px 14px; white-space: normal; }
+  table.grid.orders td:first-child { grid-area: chk; padding-right: 0; padding-top: 8px; }
+  table.grid.orders td.o-id { grid-area: id; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-left: 4px; }
+  table.grid.orders td.o-id button { margin-top: 0 !important; margin-left: auto; }
+  table.grid.orders td.o-buyer { grid-area: buy; }
+  table.grid.orders td.o-ships { grid-area: shp; }
+  table.grid.orders td.o-amt { grid-area: amt; }
+  table.grid.orders td.o-st { grid-area: st; }
+  table.grid.orders td.o-paid { grid-area: paid; }
+  table.grid.orders td.o-trk { grid-area: trk; }
+  table.grid.orders td.o-empty { grid-column: 1 / -1; }
+  table.grid.orders td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--sub); margin-bottom: 2px; }
+  table.grid.orders .tracking-input { width: 100%; max-width: 260px; height: 38px; font-size: 15px; }
+}
+
 /* ---------- 상품·판매 탭: 가로 스크롤 없이 화면 너비에 맞춤 ---------- */
 table.grid.ptable { min-width: 0; width: 100%; }
 table.grid.ptable .small-input { width: 100%; min-width: 0; }
