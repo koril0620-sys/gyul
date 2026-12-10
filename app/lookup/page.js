@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
-import { config, LOTTE_TRACKING_URL } from '@/lib/config';
+import { config, lotteLink } from '@/lib/config';
 import { won, date, trackingList } from '@/lib/format';
 import StatusSteps, { StatusPill } from '@/components/StatusSteps';
 import CopyButton from '@/components/CopyButton';
@@ -75,27 +75,33 @@ export default function LookupPage() {
                 <div>{s.address1}</div>
                 <div>{(s.items || []).map((it) => `${it.name} ${Number(it.weight_kg)}kg × ${it.qty}`).join(', ')}</div>
                 {trackingList(s.tracking_no).length ? (
-                  // 박스마다 송장이 하나라 여러 개일 수 있음: 송장마다 한 줄, 배송 추적 링크는 한 번만
-                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {trackingList(s.tracking_no).map((no) => (
-                      <div key={no} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <span>롯데택배 <b>{no}</b></span>
-                        <button type="button" className="btn" style={{ height: 36, fontSize: 13 }} onClick={() => copy(no)}>
-                          {copied === no ? '복사됨' : '복사'}
-                        </button>
+                  // 박스마다 송장이 하나라 여러 개일 수 있음: 송장마다 "배송 위치 보기" 버튼 + 번호·복사
+                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {trackingList(s.tracking_no).map((no, i, all) => (
+                      <div key={no} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <a
+                          className="btn btn-primary btn-big"
+                          style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}
+                          href={lotteLink(no)} target="_blank" rel="noopener noreferrer"
+                        >
+                          {all.length > 1 ? `${i + 1}번 상자 배송 위치 보기` : '배송 위치 보기'}
+                        </a>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span>롯데택배 <b>{no}</b></span>
+                          <button type="button" className="btn" style={{ height: 36, fontSize: 13 }} onClick={() => copy(no)}>
+                            {copied === no ? '복사됨' : '복사'}
+                          </button>
+                        </div>
                       </div>
                     ))}
-                    <a href={LOTTE_TRACKING_URL} target="_blank" rel="noreferrer">배송 추적</a>
+                    <div>버튼을 누르면 롯데택배 화면에서 지금 어디쯤인지 보여요.</div>
                   </div>
                 ) : (
                   <div style={{ marginTop: 6 }}>송장번호는 발송하면 여기에 나와요.</div>
                 )}
                 {s.track_token && (
-                  // 받는 분께 보낼 배송 조회 링크
+                  // 받는 분께 보낼 배송 조회 링크 (주문자는 위 '배송 위치 보기'로 충분해서 화면 열기 버튼은 뺌)
                   <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <a href={`/t/${s.track_token}`} target="_blank" rel="noopener" className="btn" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none', color: 'var(--text)' }}>
-                      배송 조회 화면 열기
-                    </a>
                     <div className="btn-row">
                       <button
                         type="button" className="btn btn-kakao"

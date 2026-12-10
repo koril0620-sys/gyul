@@ -9,16 +9,16 @@ import { config } from '@/lib/config';
 import { isFarmPhone } from '@/lib/messages';
 import { KakaoSdk, shareText, copyText, orderMessage, shippedMessage, trackUrl, siteOrigin } from '@/lib/kakaoShare';
 
-const FILTERS = ['전체', '접수', '발송중', '발송완료', '취소'];
+const FILTERS = ['전체', '접수', '발송중', '발송완료', '배송완료', '취소'];
 const UNPAID = '미입금'; // 상태와 별개인 필터: 입금 안 됐고 취소가 아닌 주문
 const DUP = '중복 의심'; // 이름·전화번호·주소·주문 내용이 모두 같은 배송지가 2번 이상 들어간 주문
 const NOSHARE = '배송 안내 안 보냄'; // 송장이 있는데 배송 안내 카톡 버튼을 아직 안 누른 배송지가 있는 주문
-const NEXT = { 접수: '발송중', 발송중: '발송완료' };
+const NEXT = { 접수: '발송중', 발송중: '발송완료', 발송완료: '배송완료' };
 // 공유 창은 실제로 보냈는지 알 수 없음
 const SHARE_TIP = '카톡 공유 창에서 실제로 보냈는지는 알 수 없어서, 버튼을 누른 시각으로 기록해요';
 const MINI = { height: 30, fontSize: 12, padding: '0 8px', borderRadius: 6 };
 const KAKAO_MINI = { ...MINI, border: 0, background: '#FEE500', color: '#191600' };
-const STAMP = { 발송중: 'shipped_at', 발송완료: 'delivered_at' };
+const STAMP = { 발송중: 'shipped_at', 발송완료: 'delivered_at', 배송완료: 'arrived_at' };
 
 const isUnpaid = (o) => !o.paid_at && o.status !== '취소';
 const canShare = (o) => o.status !== '취소' && !o.purged_at;
@@ -133,7 +133,7 @@ export default function Orders({ orders, reload, notify }) {
 
   // 롯데택배 엑셀 대상
   // - 선택한 주문이 있으면 그것만 (기간·상태 무시)
-  // - 없으면 주문일(한국시간)이 기간 안이고 '접수'인 주문 (+ 체크 시 '발송중'·'발송완료')
+  // - 없으면 주문일(한국시간)이 기간 안이고 '접수'인 주문 (+ 체크 시 '발송중'·'발송완료'·'배송완료')
   // - 취소·개인정보 파기된 주문은 항상 제외
   const excel = useMemo(() => {
     const ok = (o) => o.status !== '취소' && !o.purged_at;
@@ -142,7 +142,7 @@ export default function Orders({ orders, reload, notify }) {
       const target = picked.filter(ok);
       return { target, skipped: picked.length - target.length, label: `선택 ${sel.size}건` };
     }
-    const statuses = withShipped ? ['접수', '발송중', '발송완료'] : ['접수'];
+    const statuses = withShipped ? ['접수', '발송중', '발송완료', '배송완료'] : ['접수'];
     const target = orders.filter((o) => {
       if (!ok(o) || !statuses.includes(o.status)) return false;
       const d = kstDate(o.created_at);
@@ -269,7 +269,7 @@ export default function Orders({ orders, reload, notify }) {
   }
 
   async function purgeNow() {
-    if (!confirm('보관 기간(6개월)이 지난 발송완료·취소 주문의 이름·연락처·주소를 지금 지울까요?\n지운 개인정보는 되돌릴 수 없어요. (주문번호·금액·상품·추천인 집계는 남아요)')) return;
+    if (!confirm('보관 기간(6개월)이 지난 발송완료·배송완료·취소 주문의 이름·연락처·주소를 지금 지울까요?\n지운 개인정보는 되돌릴 수 없어요. (주문번호·금액·상품·추천인 집계는 남아요)')) return;
     const { data, error } = await supabase.rpc('purge_personal_data', { p_months: 6 });
     if (error) return notify('정리 실패: ' + error.message);
     notify(data ? `개인정보 ${data}건 파기했어요` : '정리할 주문이 없어요');
@@ -455,6 +455,7 @@ export default function Orders({ orders, reload, notify }) {
             <b>선택 {sel.size}건</b>
             <button className="btn btn-primary" onClick={() => setStatus(ids, '발송중')}>발송중</button>
             <button className="btn" onClick={() => setStatus(ids, '발송완료')}>발송완료</button>
+            <button className="btn" onClick={() => setStatus(ids, '배송완료')}>배송완료</button>
             <button className="btn" onClick={() => setStatus(ids, '접수')}>접수로 되돌리기</button>
             <button className="btn" onClick={() => setStatus(ids, '취소')}>취소</button>
             <button className="btn" onClick={() => setPaid(ids, true)}>입금확인 체크</button>

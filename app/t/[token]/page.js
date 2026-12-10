@@ -17,6 +17,7 @@ const STEPS = [
   { key: '접수', label: '주문접수', at: 'ordered_at' },
   { key: '발송중', label: '발송중', at: 'shipped_at' },
   { key: '발송완료', label: '발송완료', at: 'delivered_at' },
+  { key: '배송완료', label: '배송완료', at: 'arrived_at' },
 ];
 
 const day = (s) =>
@@ -52,6 +53,8 @@ function Tracking({ t }) {
   const nos = t.tracking_nos || [];
   const cancelled = t.status === '취소';
   const cur = STEPS.findIndex((s) => s.key === t.status);
+  // 마지막 단계(배송완료)에 오면 진행 중이 아니라 끝난 것이라 ✓ 로
+  const isDone = (i) => i < cur || (i === cur && cur === STEPS.length - 1);
 
   return (
     <>
@@ -75,8 +78,8 @@ function Tracking({ t }) {
         <>
           <ol className="trk-steps" aria-label={`지금 단계: ${STEPS[cur]?.label || t.status}`}>
             {STEPS.map((s, i) => (
-              <li key={s.key} className={i < cur ? 'done' : i === cur ? 'now' : ''}>
-                <span className="dot" aria-hidden="true">{i < cur ? '✓' : i + 1}</span>
+              <li key={s.key} className={isDone(i) ? 'done' : i === cur ? 'now' : ''}>
+                <span className="dot" aria-hidden="true">{isDone(i) ? '✓' : i + 1}</span>
                 <span>{s.label}</span>
                 {i <= cur && t[s.at] && <small>{day(t[s.at])}</small>}
               </li>

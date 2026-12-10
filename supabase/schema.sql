@@ -32,10 +32,11 @@ create table if not exists orders (
   referrer_name text,
   total_price   integer not null default 0,
   status        text not null default '접수'
-                constraint orders_status_check check (status in ('접수','발송중','발송완료','취소')),
+                constraint orders_status_check check (status in ('접수','발송중','발송완료','배송완료','취소')),
   paid_at       timestamptz,
   shipped_at    timestamptz,
-  delivered_at  timestamptz,
+  delivered_at  timestamptz,               -- 발송완료 시각
+  arrived_at    timestamptz,               -- 배송완료(롯데택배 배달완료) 시각
   created_at    timestamptz not null default now()
 );
 -- 개인정보 파기 시각 (파기된 주문은 이름·연락처·주소가 '(파기)'로 덮어써짐. 맨 아래 purge_personal_data 참고)
@@ -331,7 +332,8 @@ language sql stable security definer set search_path = public as $$
         'tracking_nos', t.nos,
         'ordered_at', o.created_at,
         'shipped_at', o.shipped_at,
-        'delivered_at', o.delivered_at)
+        'delivered_at', o.delivered_at,
+        'arrived_at', o.arrived_at)
   end
   from shipments s
   join orders o on o.id = s.order_id
@@ -415,7 +417,7 @@ begin
     raise exception '개인정보가 파기된 주문은 합칠 수 없어요';
   end if;
   if (select count(distinct status) from orders where id = any(v_ids)) > 1 then
-    raise exception '배송 상태(접수·발송중·발송완료)가 서로 다른 주문은 합칠 수 없어요';
+    raise exception '배송 상태(접수·발송중·발송완료·배송완료)가 서로 다른 주문은 합칠 수 없어요';
   end if;
 
   v_target := v_ids[1]; -- 가장 작은 주문번호
@@ -446,9 +448,10 @@ begin
       select o.referrer_name from orders o
       where o.id = any(v_ids) and o.id <> v_target and nullif(trim(o.referrer_name), '') is not null
       order by o.id limit 1)),
-    -- 발송·발송완료 시각: 가장 이른 값 (상태가 같으므로 같은 단계)
+    -- 발송·발송완료·배송완료 시각: 가장 이른 값 (상태가 같으므로 같은 단계)
     shipped_at   = (select min(o.shipped_at)   from orders o where o.id = any(v_ids)),
-    delivered_at = (select min(o.delivered_at) from orders o where o.id = any(v_ids))
+    delivered_at = (select min(o.delivered_at) from orders o where o.id = any(v_ids)),
+    arrived_at   = (select min(o.arrived_at)   from orders o where o.id = any(v_ids))
     -- buyer_name, buyer_phone, payer_name, notified_at, created_at 은 대상 것 그대로
   where t.id = v_target;
 
@@ -511,11 +514,12 @@ begin
   end if;
 
   -- 대상: 아직 파기 안 된 주문 중
-  --   발송완료 → 발송완료 시각(delivered_at) 기준, 취소 → 주문일(created_at) 기준으로 p_months개월 지난 것
+  --   발송완료 → 발송완료 시각(delivered_at) 기준, 배송완료 → 배송완료 시각(없으면 발송완료 시각) 기준, 취소 → 주문일(created_at) 기준으로 p_months개월 지난 것
   with t as (
     select id from orders
     where purged_at is null
       and ((status = '발송완료' and delivered_at < now() - make_interval(months => p_months))
+        or (status = '배송완료' and coalesce(arrived_at, delivered_at) < now() - make_interval(months => p_months))
         or (status = '취소'     and created_at   < now() - make_interval(months => p_months)))
     for update
   )
