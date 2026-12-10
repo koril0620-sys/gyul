@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { config } from '@/lib/config';
 import { kstDate, kstToday } from '@/lib/format';
@@ -20,6 +20,9 @@ export default function AdminPage() {
   const [showPast, setShowPast] = useState(false);
   const [flash, setFlash] = useState('');
   const [dirty, setDirty] = useState(false); // 상품 설정에 저장하지 않은 변경이 있는지
+  const [loadedAt, setLoadedAt] = useState(null); // 마지막으로 불러온 시각
+  const [menu, setMenu] = useState(false);         // 위쪽 '설정' 메뉴 펼침
+  const [kakaoWarn, setKakaoWarn] = useState(false); // 카톡 알림이 끊겼거나 곧 만료 → 설정 버튼에 표시
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -39,9 +42,30 @@ export default function AdminPage() {
     setOrders(o.data || []);
     setProducts(p.data || []);
     setSeasonStart(st.data?.value || '');
+    setLoadedAt(new Date());
   }, [notify]);
 
   useEffect(() => { if (session) reload(); }, [session, reload]);
+
+  // 자동 새로고침: 화면을 보고 있을 때 1분마다, 다른 앱에 갔다 돌아오면 바로.
+  // 상품 설정을 고치는 중(저장 안 함)이거나 입력칸에 쓰는 중이면 건너뜀 (쓰던 값이 날아가지 않게)
+  const busyRef = useRef(false);
+  busyRef.current = dirty;
+  useEffect(() => {
+    if (!session) return;
+    const typing = () => {
+      const el = document.activeElement;
+      return el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'file'].includes(el.type)));
+    };
+    const tick = () => {
+      if (document.hidden || busyRef.current || typing() || document.querySelector('.modal')) return;
+      reload();
+    };
+    const id = setInterval(tick, 60000);
+    const onVisible = () => { if (!document.hidden) tick(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
+  }, [session, reload]);
 
   // 카카오 로그인에서 돌아왔을 때 (/admin?kakao=connected|error) 알림 띄우고 주소 정리
   useEffect(() => {
@@ -99,20 +123,36 @@ export default function AdminPage() {
           ))}
         </nav>
         <div className="right">
-          <KakaoStatus token={session.access_token} notify={notify} />
-          {seasonStart
-            ? <span>이번 시즌: {seasonStart}부터</span>
-            : <span style={{ color: 'var(--accent-text)', fontWeight: 700 }}>시즌 시작일을 정해 주세요</span>}
-          <button className="btn" style={{ height: 36 }} onClick={startSeason}>{seasonStart ? '새 시즌 시작' : '시즌 시작'}</button>
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} /> 지난 시즌 보기
-          </label>
+          {!seasonStart && <span style={{ color: 'var(--accent-text)', fontWeight: 700 }}>시즌 시작일을 정해 주세요</span>}
+          {loadedAt && <span className="muted" title="화면을 보고 있으면 1분마다 자동으로 새로 불러와요">{loadedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준</span>}
           <button className="btn" style={{ height: 36 }} onClick={reload}>새로고침</button>
-          <button className="btn-text" onClick={() => supabase.auth.signOut()}>로그아웃</button>
+          <button className="btn" style={{ height: 36 }} aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+            {kakaoWarn && <span title="카톡 알림을 확인해 주세요" style={{ color: '#C4320A' }}>● </span>}설정 {menu ? '▴' : '▾'}
+          </button>
         </div>
+        {/* 카톡 상태는 메뉴를 닫아 둬도 확인해야 해서 항상 그려 두고 숨김 */}
+        {(
+          <div className="topmenu" hidden={!menu}>
+            <div className="topmenu-row">
+              <b>카톡 새 주문 알림</b>
+              <KakaoStatus token={session.access_token} notify={notify} onWarn={setKakaoWarn} />
+            </div>
+            <div className="topmenu-row">
+              <b>시즌</b>
+              <span>{seasonStart ? `이번 시즌: ${seasonStart}부터` : '시즌 시작일이 없어요'}</span>
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} /> 지난 시즌 주문도 보기
+              </label>
+              <button className="btn" style={{ height: 36 }} onClick={startSeason}>{seasonStart ? '새 시즌 시작' : '시즌 시작'}</button>
+            </div>
+            <div className="topmenu-row">
+              <button className="btn-text" onClick={() => supabase.auth.signOut()}>로그아웃</button>
+            </div>
+          </div>
+        )}
       </header>
       <main className="container">
-        {tab === 'orders' && <Orders orders={seasonOrders} reload={reload} notify={notify} />}
+        {tab === 'orders' && <Orders orders={seasonOrders} products={products} reload={reload} notify={notify} />}
         {tab === 'referrals' && <Referrals orders={seasonOrders} products={products} reload={reload} notify={notify} />}
         {tab === 'products' && <Products products={products} orders={seasonOrders} reload={reload} notify={notify} onDirtyChange={setDirty} />}
       </main>
@@ -122,7 +162,7 @@ export default function AdminPage() {
 }
 
 // 상단 바의 카톡 알림 상태. 서버(/api/kakao/status)는 연결 여부와 만료일만 줌 (토큰 값은 안 줌)
-function KakaoStatus({ token, notify }) {
+function KakaoStatus({ token, notify, onWarn }) {
   const [st, setSt] = useState(null); // null = 확인 중, { connected, refresh_expires_at } 또는 { failed: true }
   const [sending, setSending] = useState(false);
 
@@ -150,6 +190,8 @@ function KakaoStatus({ token, notify }) {
   }
 
   const small = { height: 32, fontSize: 13, padding: '0 10px' };
+  const warn = !!st && (st.failed || !st.connected || (st.refresh_expires_at && new Date(st.refresh_expires_at).getTime() - Date.now() < 14 * 86400000));
+  useEffect(() => { onWarn?.(warn); }, [warn, onWarn]);
   if (!st) return <span>카톡 알림 확인 중…</span>;
   if (st.failed) return <span title="서버 환경 변수(SUPABASE_SERVICE_ROLE_KEY 등)를 확인해 주세요">카톡 알림 상태를 못 읽었어요</span>;
   if (!st.connected) {

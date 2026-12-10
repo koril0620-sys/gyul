@@ -1,0 +1,189 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { won, date } from '@/lib/format';
+import { parseDepositFile, parseDepositText, matchDeposits } from '@/lib/deposits';
+
+const MINI = { height: 32, fontSize: 13, padding: '0 10px', borderRadius: 6 };
+const who = (o) => `${o.id}번 ${o.buyer_name}${o.payer_name && o.payer_name !== o.buyer_name ? ` (입금자 ${o.payer_name})` : ''}`;
+const when = (d) => (d.at ? date(d.at) : '');
+const depLabel = (d) => `${when(d)} ${d.name || '(이름 없음)'} ${won(d.amount)}`.trim();
+
+// 은행 입금 내역(엑셀·CSV·붙여넣기)을 올리면 미입금 주문과 맞춰 봄.
+// 확실한 건(이름 + 금액이 맞음)은 바로 입금확인, 나머지는 한 건씩 확인 버튼.
+export default function Deposits({ orders, reload, notify, onClose }) {
+  const [paste, setPaste] = useState('');
+  const [result, setResult] = useState(null); // { source, total, certain, unsure, already, none, waiting }
+  const [done, setDone] = useState({}); // 입금 key → 확인한 주문 번호들 (또는 'skip')
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef();
+
+  async function markPaid(list) {
+    // list: [{ id, at }]  입금 시각을 알면 그 시각으로 저장
+    const fails = [];
+    await Promise.all(list.map(async ({ id, at }) => {
+      const { error } = await supabase.from('orders').update({ paid_at: at || new Date().toISOString() }).eq('id', id).is('paid_at', null);
+      if (error) fails.push(id);
+    }));
+    return fails;
+  }
+
+  async function run(deposits, source) {
+    if (!deposits.length) return notify('입금 줄을 찾지 못했어요. 입금 금액과 보낸 분이 있는 내역인지 확인해 주세요.');
+    setBusy(true);
+    const m = matchDeposits(deposits, orders);
+    const fails = await markPaid(m.certain.map(({ d, o }) => ({ id: o.id, at: d.at })));
+    setBusy(false);
+    setDone({});
+    setResult({ source, total: deposits.length, ...m, fails });
+    notify(`입금 ${deposits.length}건 확인 · 자동 입금확인 ${m.certain.length - fails.length}건 · 확인 필요 ${m.unsure.length}건`);
+    reload();
+  }
+
+  async function onFile(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try { await run(await parseDepositFile(file), file.name); } catch (err) { setBusy(false); notify(err.message); }
+  }
+
+  async function onPaste() {
+    try { await run(parseDepositText(paste), '붙여넣은 내역'); setPaste(''); } catch (err) { setBusy(false); notify(err.message); }
+  }
+
+  async function confirmOne(u, cands) {
+    const ids = cands.map((o) => o.id);
+    const ask = u.together
+      ? `입금 ${won(u.d.amount)}(${u.d.name || '이름 없음'})으로 주문 ${ids.join(', ')}번을 모두 입금확인할까요?`
+      : `입금 ${won(u.d.amount)}(${u.d.name || '이름 없음'})을 주문 ${who(cands[0])} (${won(cands[0].total_price)})의 입금으로 확인할까요?`;
+    if (!confirm(ask)) return;
+    const fails = await markPaid(ids.map((id) => ({ id, at: u.d.at })));
+    if (fails.length) return notify('입금 저장 실패: ' + fails.join(', ') + '번');
+    setDone((x) => ({ ...x, [u.d.key]: ids }));
+    notify(`주문 ${ids.join(', ')}번 입금확인`);
+    reload();
+  }
+
+  async function undo(o) {
+    const { error } = await supabase.from('orders').update({ paid_at: null }).eq('id', o.id);
+    if (error) return notify('되돌리기 실패: ' + error.message);
+    notify(`주문 ${o.id}번 입금확인 해제`);
+    reload();
+  }
+
+  // 표 위쪽의 최신 주문 상태로 다시 보기 (되돌린 주문 표시용)
+  const paidNow = (id) => !!orders.find((o) => o.id === id)?.paid_at;
+
+  return (
+    <section className="panel deposits">
+      <div className="panel-head">
+        <h2>입금 내역으로 입금확인</h2>
+        <span className="muted">은행 앱·인터넷뱅킹에서 받은 거래내역 엑셀(CSV)을 올리거나, 입금 알림 문자·표를 붙여넣어요.</span>
+        <button className="btn-text" style={{ marginLeft: 'auto' }} onClick={onClose}>닫기</button>
+      </div>
+      <div className="dep-input">
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button className="btn btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>{busy ? '확인 중…' : '거래내역 파일 올리기'}</button>
+          <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,.txt" hidden onChange={onFile} />
+          <span className="muted">또는 아래에 붙여넣기</span>
+        </div>
+        <textarea
+          className="dep-paste" value={paste} onChange={(e) => setPaste(e.target.value)} rows={4}
+          placeholder={'예) [Web발신] 농협 입금50,000원 12/10 14:32 351-****-1234 홍길동 잔액1,234,000\n엑셀에서 표를 복사해 붙여넣어도 돼요 (제목 줄 포함).'}
+        />
+        <div><button className="btn" disabled={busy || !paste.trim()} onClick={onPaste}>붙여넣은 내역 확인</button></div>
+        <div className="muted" style={{ fontSize: 12 }}>
+          이름(입금자명 또는 주문자)과 금액이 모두 맞는 입금은 바로 입금확인돼요. 이름이나 금액 중 하나만 맞으면 &quot;확인 필요&quot;로 보여 드려요.
+          금액은 주문할 때 금액 기준이에요. 출금 줄은 무시해요.
+        </div>
+      </div>
+
+      {result && (
+        <div className="dep-result">
+          <div className="dep-sum">
+            <b>{result.source}</b> · 입금 {result.total}건 →
+            자동 입금확인 <b>{result.certain.length - result.fails.length}</b> · 확인 필요 <b>{result.unsure.length}</b>
+            {' '}· 이미 확인됨 {result.already.length} · 맞는 주문 없음 {result.none.length}
+          </div>
+          {result.fails.length > 0 && <div className="error">입금 저장 실패: 주문 {result.fails.join(', ')}번. 다시 올려 주세요.</div>}
+
+          {result.unsure.length > 0 && (
+            <div className="dep-group">
+              <h3>⚠️ 확인이 필요한 입금 {result.unsure.length}건</h3>
+              {result.unsure.map((u) => {
+                const ok = done[u.d.key];
+                return (
+                  <div key={u.d.key} className="dep-item" style={ok ? { opacity: 0.55 } : undefined}>
+                    <div><b>{depLabel(u.d)}</b> <span className="muted">· {u.reason}</span></div>
+                    {u.d.text && u.d.text !== u.d.name && <div className="muted" style={{ fontSize: 12 }}>내역: {u.d.text}</div>}
+                    {ok === 'skip' ? <div className="muted">건너뜀</div> : ok ? <div style={{ color: 'var(--green)', fontWeight: 700 }}>주문 {ok.join(', ')}번 입금확인함</div> : (
+                      <div className="dep-cands">
+                        {u.together ? (
+                          <button className="btn" style={MINI} onClick={() => confirmOne(u, u.cands)}>
+                            {u.cands.map((o) => `${o.id}번`).join('+')} 모두 입금확인 ({won(u.cands.reduce((n, o) => n + o.total_price, 0))})
+                          </button>
+                        ) : u.cands.slice(0, 6).map((o) => (
+                          <button key={o.id} className="btn" style={MINI} onClick={() => confirmOne(u, [o])}>
+                            {who(o)} · {won(o.total_price)} 로 확인
+                          </button>
+                        ))}
+                        {!u.together && u.cands.length > 6 && <span className="muted">외 {u.cands.length - 6}건 (검색해서 표에서 체크해 주세요)</span>}
+                        <button className="btn-text" onClick={() => setDone((x) => ({ ...x, [u.d.key]: 'skip' }))}>건너뛰기</button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {result.none.length > 0 && (
+            <div className="dep-group">
+              <h3>맞는 주문이 없는 입금 {result.none.length}건</h3>
+              <div className="muted" style={{ fontSize: 12 }}>이름도 금액도 맞는 미입금 주문이 없어요. 다른 일로 들어온 돈이거나, 여러 주문을 한 번에 보낸 경우일 수 있어요.</div>
+              {result.none.map(({ d }) => (
+                <div key={d.key} className="dep-item"><b>{depLabel(d)}</b>{d.text && d.text !== d.name && <span className="muted" style={{ fontSize: 12 }}> · {d.text}</span>}</div>
+              ))}
+            </div>
+          )}
+
+          <div className="dep-group">
+            <h3>아직 입금이 안 보이는 주문 {result.waiting.length}건</h3>
+            <div className="muted" style={{ fontSize: 12 }}>이번 내역에서 이름이나 금액이 맞는 입금을 못 찾은 미입금 주문이에요 (취소 제외).</div>
+            {result.waiting.length === 0 ? <div className="muted">없어요 👍</div> : (
+              <div className="dep-waiting">
+                {result.waiting.map((o) => (
+                  <div key={o.id} className="dep-item">
+                    <b>{who(o)}</b> · {won(o.total_price)} <span className="muted">· 주문 {date(o.created_at)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {result.certain.length > 0 && (
+            <details className="dep-group">
+              <summary><b>✅ 자동으로 입금확인한 주문 {result.certain.length}건</b> (눌러서 보기)</summary>
+              {result.certain.map(({ d, o }) => (
+                <div key={d.key} className="dep-item">
+                  {depLabel(d)} → <b>{who(o)}</b> {won(o.total_price)}
+                  {paidNow(o.id)
+                    ? <button className="btn-text" onClick={() => undo(o)}>잘못 맞췄으면 해제</button>
+                    : <span className="muted"> (해제됨)</span>}
+                </div>
+              ))}
+            </details>
+          )}
+
+          {result.already.length > 0 && (
+            <details className="dep-group">
+              <summary>이미 입금확인돼 있던 입금 {result.already.length}건</summary>
+              {result.already.map(({ d, o }) => <div key={d.key} className="dep-item muted">{depLabel(d)} → {who(o)}</div>)}
+            </details>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
