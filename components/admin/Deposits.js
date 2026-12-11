@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { won, date } from '@/lib/format';
 import { parseDepositFile, parseDepositText, matchDeposits } from '@/lib/deposits';
@@ -24,7 +24,14 @@ export default function Deposits({ orders, reload, notify, onClose }) {
   const [result, setResult] = useState(null); // { source, total, certain, unsure, already, none, waiting }
   const [done, setDone] = useState({}); // 입금 key → 확인한 주문 번호들 (또는 'skip')
   const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState(false);
   const fileRef = useRef();
+
+  // 붙여넣는 즉시 몇 건이 읽히는지 미리 보여 줌 (확인 버튼 누르기 전)
+  const preview = useMemo(() => {
+    if (!paste.trim()) return null;
+    try { return parseDepositText(paste); } catch { return []; }
+  }, [paste]);
 
   async function markPaid(list) {
     // list: [{ id, at }]  입금 시각을 알면 그 시각으로 저장
@@ -48,11 +55,41 @@ export default function Deposits({ orders, reload, notify, onClose }) {
     reload();
   }
 
+  async function runFile(file) {
+    if (!file) return;
+    try { await run(await parseDepositFile(file), file.name); } catch (err) { setBusy(false); notify(err.message); }
+  }
+
   async function onFile(e) {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
-    try { await run(await parseDepositFile(file), file.name); } catch (err) { setBusy(false); notify(err.message); }
+    await runFile(file);
+  }
+
+  // 파일을 이 칸에 끌어다 놓기 (PC)
+  function onDrop(e) {
+    e.preventDefault();
+    setDrag(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) runFile(file);
+    else {
+      const t = e.dataTransfer?.getData('text');
+      if (t) setPaste((p) => (p.trim() ? p.trimEnd() + '\n\n' : '') + t);
+    }
+  }
+
+  // 휴대폰: 문자 앱에서 '복사' 한 뒤 이 버튼 한 번 → 칸에 이어 붙임 (여러 통을 차례로 복사해 계속 누르면 됨)
+  async function pasteClipboard() {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (!t.trim()) return notify('복사된 글이 없어요. 문자를 길게 눌러 복사한 뒤 다시 눌러 주세요.');
+      setPaste((p) => {
+        if (p.includes(t.trim())) { notify('이미 붙여넣은 문자예요.'); return p; }
+        return (p.trim() ? p.trimEnd() + '\n\n' : '') + t.trim();
+      });
+    } catch {
+      notify('이 브라우저는 바로 붙여넣기를 막아 두었어요. 아래 칸을 길게 눌러 \'붙여넣기\'를 해 주세요.');
+    }
   }
 
   async function onPaste() {
@@ -96,17 +133,45 @@ export default function Deposits({ orders, reload, notify, onClose }) {
         <span className="muted">은행 앱·인터넷뱅킹에서 받은 거래내역 엑셀(CSV)을 올리거나, 입금 알림 문자·표를 붙여넣어요.</span>
         <button className="btn-text" style={{ marginLeft: 'auto' }} onClick={onClose}>닫기</button>
       </div>
-      <div className="dep-input">
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button className="btn btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>{busy ? '확인 중…' : '거래내역 파일 올리기'}</button>
+      <div
+        className={`dep-input${drag ? ' dep-drag' : ''}`}
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={onDrop}
+      >
+        <div className="dep-ways">
+          <button className="btn btn-primary" disabled={busy} onClick={pasteClipboard}>📋 복사한 문자 붙여넣기</button>
+          <button className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>{busy ? '확인 중…' : '📄 거래내역 파일 올리기'}</button>
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv,.txt" hidden onChange={onFile} />
-          <span className="muted">또는 아래에 붙여넣기</span>
+        </div>
+        <div className="muted" style={{ fontSize: 13 }}>
+          문자 여러 통을 한꺼번에 붙여넣어도 한 통씩 나눠 읽어요. 같은 문자를 두 번 넣어도 한 번만 세요.
+          PC에서는 엑셀 파일을 이 칸에 끌어다 놓아도 돼요.
         </div>
         <textarea
-          className="dep-paste" value={paste} onChange={(e) => setPaste(e.target.value)} rows={4}
-          placeholder={'예) [Web발신] 농협 입금50,000원 12/10 14:32 351-****-1234 홍길동 잔액1,234,000\n엑셀에서 표를 복사해 붙여넣어도 돼요 (제목 줄 포함).'}
+          className="dep-paste" value={paste} onChange={(e) => setPaste(e.target.value)} rows={5}
+          placeholder={'여기에 입금 알림 문자를 붙여넣어요. 여러 통도 한 번에 돼요.\n예) [Web발신] 농협 입금50,000원 12/10 14:32 351-****-1234 홍길동 잔액1,234,000\n엑셀에서 표를 복사해 붙여넣어도 돼요 (제목 줄 포함).'}
         />
-        <div><button className="btn" disabled={busy || !paste.trim()} onClick={onPaste}>붙여넣은 내역 확인</button></div>
+        {preview && (
+          <div className="dep-preview">
+            {preview.length === 0
+              ? <span className="muted">아직 입금 문자를 못 읽었어요. 입금 금액(예: 입금 50,000원)이 들어 있는지 봐 주세요.</span>
+              : <>
+                  <b>입금 {preview.length}건 읽음</b>
+                  <span className="muted"> · 합계 {won(preview.reduce((n, d) => n + d.amount, 0))}</span>
+                  <div className="dep-chips">
+                    {preview.slice(0, 12).map((d) => <span key={d.key} className="dep-chip">{d.name || '이름 없음'} {won(d.amount)}</span>)}
+                    {preview.length > 12 && <span className="muted">외 {preview.length - 12}건</span>}
+                  </div>
+                </>}
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className={`btn${preview?.length ? ' btn-primary' : ''}`} disabled={busy || !preview?.length} onClick={onPaste}>
+            {preview?.length ? `${preview.length}건 주문과 맞춰 보기` : '붙여넣은 내역 확인'}
+          </button>
+          {paste && <button className="btn-text" onClick={() => setPaste('')}>지우기</button>}
+        </div>
         <div className="muted" style={{ fontSize: 12 }}>
           보낸 이름을 주문의 <b>입금자명·주문자·받는 분</b> 이름과 모두 대조해요. 셋 중 하나와 이름이 맞고 금액도 같으면 바로 입금확인돼요.
           이름이 아무와도 안 맞아도 금액이 같은 주문이 있으면(다른 사람이 대신 보낸 경우) 후보로 보여 드리니 눌러서 확인해 주세요.

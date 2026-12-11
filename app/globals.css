@@ -166,6 +166,12 @@ table.grid td.nowrap { white-space: nowrap; }
 
 /* ---------- 입금 내역으로 입금확인 ---------- */
 .deposits .dep-input { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+.dep-ways { display: flex; gap: 8px; flex-wrap: wrap; }
+.dep-ways .btn { flex: 1 1 200px; min-height: 48px; }
+.dep-drag { outline: 3px dashed var(--accent); outline-offset: -6px; }
+.dep-preview { background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+.dep-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.dep-chip { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 2px 8px; font-size: 13px; }
 .dep-paste { width: 100%; border: 1px solid var(--line2); border-radius: 8px; padding: 10px; font-size: 14px; resize: vertical; }
 .dep-result { padding: 0 18px 16px; display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
 .dep-sum { background: var(--accent-soft); border-radius: 10px; padding: 12px 14px; }
