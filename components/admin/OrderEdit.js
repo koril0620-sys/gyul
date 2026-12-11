@@ -125,7 +125,7 @@ export default function OrderEdit({ order, products, onClose, onSaved, notify })
           {shipped && <div className="error">이미 {order.status} 상태인 주문이에요. 택배를 이미 접수했다면 택배사에도 따로 바꿔 주세요.</div>}
           <div className="edit-grid">
             <div className="field"><label>주문자</label><input className="input" value={buyer.buyer_name} onChange={(e) => setBuyer({ ...buyer, buyer_name: e.target.value })} /></div>
-            <div className="field"><label>주문자 연락처</label><input className="input" inputMode="tel" value={buyer.buyer_phone} onChange={(e) => setBuyer({ ...buyer, buyer_phone: e.target.value })} /></div>
+            <div className="field"><label>주문자 연락처</label><input className="input" inputMode="tel" type="tel" value={buyer.buyer_phone} onChange={(e) => setBuyer({ ...buyer, buyer_phone: e.target.value })} /></div>
             <div className="field"><label>입금자 <span>(주문자와 다를 때)</span></label><input className="input" value={buyer.payer_name} onChange={(e) => setBuyer({ ...buyer, payer_name: e.target.value })} /></div>
             <div className="field"><label>추천인</label><input className="input" value={buyer.referrer_name} onChange={(e) => setBuyer({ ...buyer, referrer_name: e.target.value })} /></div>
           </div>
@@ -135,12 +135,12 @@ export default function OrderEdit({ order, products, onClose, onSaved, notify })
               <legend>받는 분 {s.seq}</legend>
               <div className="edit-grid">
                 <div className="field"><label>이름</label><input className="input" value={s.recipient_name} onChange={(e) => setShip(i, { recipient_name: e.target.value })} /></div>
-                <div className="field"><label>연락처</label><input className="input" inputMode="tel" value={s.recipient_phone} onChange={(e) => setShip(i, { recipient_phone: e.target.value })} /></div>
+                <div className="field"><label>연락처</label><input className="input" inputMode="tel" type="tel" value={s.recipient_phone} onChange={(e) => setShip(i, { recipient_phone: e.target.value })} /></div>
               </div>
               <div className="field">
                 <label>주소</label>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input className="input" style={{ width: 110 }} aria-label="우편번호" value={s.zipcode} onChange={(e) => setShip(i, { zipcode: e.target.value })} placeholder="우편번호" />
+                  <input className="input" style={{ width: 110 }} inputMode="numeric" aria-label="우편번호" value={s.zipcode} onChange={(e) => setShip(i, { zipcode: e.target.value })} placeholder="우편번호" />
                   <button type="button" className="btn" onClick={() => openPostcode(i)}>주소 검색</button>
                 </div>
                 <input className="input" aria-label="기본주소" value={s.address1} onChange={(e) => setShip(i, { address1: e.target.value })} placeholder="도로명 주소" />
@@ -151,10 +151,19 @@ export default function OrderEdit({ order, products, onClose, onSaved, notify })
                 <label>상품 (박스)</label>
                 <div className="edit-qty">
                   {prodList.map((p) => (
-                    <label key={p.id}>
+                    <div key={p.id} className={`edit-qty-row${s.qty[p.id] ? ' on' : ''}`}>
                       <span>{productLabel(p)} <span className="muted">{won(unitOf(s, p.id))}</span></span>
-                      <input className="small-input" type="number" min="0" style={{ width: 72 }} value={s.qty[p.id] || 0} onChange={(e) => setQty(i, p.id, e.target.value)} />
-                    </label>
+                      {/* − 숫자 + : 휴대폰에서 손가락으로 누르기 쉽게. 숫자 칸에 직접 써도 됨 */}
+                      <div className="stepper">
+                        <button type="button" aria-label={`${productLabel(p)} 한 박스 빼기`} disabled={!s.qty[p.id]} onClick={() => setQty(i, p.id, (s.qty[p.id] || 0) - 1)}>−</button>
+                        <input
+                          className="qty-input" inputMode="numeric" aria-label={`${productLabel(p)} 박스 수`}
+                          value={s.qty[p.id] || 0} onChange={(e) => setQty(i, p.id, e.target.value.replace(/\D/g, ''))}
+                          onFocus={(e) => e.target.select()}
+                        />
+                        <button type="button" aria-label={`${productLabel(p)} 한 박스 더하기`} onClick={() => setQty(i, p.id, (s.qty[p.id] || 0) + 1)}>+</button>
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -164,7 +173,7 @@ export default function OrderEdit({ order, products, onClose, onSaved, notify })
           {error && <div className="error" role="alert">{error}</div>}
         </div>
         <div className="modal-foot">
-          <span>주문 금액 <b>{won(total)}</b>{total !== order.total_price && <span className="muted"> (원래 {won(order.total_price)})</span>}</span>
+          <span className="edit-total">주문 금액 <b>{won(total)}</b>{total !== order.total_price && <span className="muted"> (원래 {won(order.total_price)})</span>}</span>
           <button className="btn" onClick={onClose}>그만두기</button>
           <button className="btn btn-primary" disabled={saving} onClick={save}>{saving ? '저장 중…' : '저장'}</button>
         </div>

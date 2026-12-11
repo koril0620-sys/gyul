@@ -11,6 +11,7 @@ import { isFarmPhone } from '@/lib/messages';
 import { KakaoSdk, shareText, copyText, orderMessage, shippedMessage, trackUrl, siteOrigin } from '@/lib/kakaoShare';
 import Deposits from '@/components/admin/Deposits';
 import OrderEdit from '@/components/admin/OrderEdit';
+import { useMobile } from '@/lib/useMobile';
 
 const FILTERS = ['전체', '접수', '발송중', '발송완료', '배송완료', '취소'];
 const UNPAID = '미입금'; // 상태와 별개인 필터: 입금 안 됐고 취소가 아닌 주문
@@ -83,6 +84,8 @@ export default function Orders({ orders, products = [], reload, notify }) {
   const [showDeposits, setShowDeposits] = useState(false);
   const [saved, setSaved] = useState(null); // 방금 송장을 저장한 배송지 id ("저장됨 ✓" 잠깐 표시)
   const fileRef = useRef();
+  const mobile = useMobile();
+  const [selecting, setSelecting] = useState(false); // 휴대폰: '여러 건 고르기'를 켰을 때만 카드에 체크칸
 
   // 중복 의심: 취소·파기가 아닌 주문의 배송지를
   // "받는 사람 이름(공백 제거) + 전화(숫자만) + 주소(공백·쉼표·마침표·괄호·하이픈 제거) + 주문 내용"으로 묶어
@@ -340,6 +343,14 @@ export default function Orders({ orders, products = [], reload, notify }) {
   }
 
   const ids = [...sel];
+  const stopSelecting = () => { setSelecting(false); setSel(new Set()); };
+  // 카드의 버튼이 부르는 처리들
+  const act = {
+    setStatus, setPaid, saveTracking, shareOrder, shareShip, copyRecipientLinks,
+    edit: setEditOrder,
+    copyOrder: (o) => copyMsg(`${orderText(o)}\n주문 조회: ${siteOrigin()}/lookup`),
+    copyShip: (o, s) => copyMsg(`${shipText(o, s)}\n배송 조회: ${trackUrl(s.track_token)}`),
+  };
 
   return (
     <>
@@ -425,8 +436,13 @@ export default function Orders({ orders, products = [], reload, notify }) {
             </button>
           </div>
           <div className="ph-tools">
-            <button className="btn" onClick={() => setShowDeposits((v) => !v)}>입금 내역으로 입금확인</button>
-            <button className="btn" onClick={() => fileRef.current?.click()}>송장 엑셀 업로드</button>
+            <button className="btn" onClick={() => setShowDeposits((v) => !v)}>{mobile ? '입금 내역 확인' : '입금 내역으로 입금확인'}</button>
+            <button className="btn" onClick={() => fileRef.current?.click()}>{mobile ? '송장 엑셀 올리기' : '송장 엑셀 업로드'}</button>
+            {mobile && (
+              <button className="btn" aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
+                {selecting ? '고르기 끝내기' : '여러 건 고르기'}
+              </button>
+            )}
             <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={uploadTracking} />
             <button className="btn btn-primary" onClick={exportExcel}>
               롯데택배 엑셀 ({excel.label})
@@ -449,6 +465,20 @@ export default function Orders({ orders, products = [], reload, notify }) {
           </div>
         </div>
 
+        {mobile ? (
+          <div className="ocards">
+            {selecting && shown.length > 0 && (
+              <button type="button" className="btn oc-all" onClick={toggleAll}>{allOn ? '모두 풀기' : `보이는 ${shown.length}건 모두 고르기`}</button>
+            )}
+            {shown.map((o) => (
+              <OrderCard
+                key={o.id} o={o} dup={dup} act={act} saved={saved}
+                selecting={selecting} selected={sel.has(o.id)} onToggle={() => toggle(o.id)}
+              />
+            ))}
+            {shown.length === 0 && <div className="muted oc-empty">해당하는 주문이 없어요.</div>}
+          </div>
+        ) : (
         <div className="scroll">
           <table className="grid orders">
             <thead>
@@ -612,7 +642,34 @@ export default function Orders({ orders, products = [], reload, notify }) {
             </tbody>
           </table>
         </div>
-        {sel.size > 0 && (
+        )}
+        {sel.size > 0 && mobile && (
+          // 휴대폰: 고른 주문 처리 버튼을 화면 아래에 두 줄로 크게. 덜 쓰는 것은 '그 밖에'
+          <div className="sel-sheet" role="region" aria-label="고른 주문 처리">
+            <div className="sel-sheet-head">
+              <b>{sel.size}건 고름</b>
+              <button type="button" className="btn-text" onClick={stopSelecting}>고르기 끝내기</button>
+            </div>
+            <div className="sel-sheet-grid">
+              <button className="btn" onClick={() => setPaid(ids, true)}>입금확인</button>
+              <button className="btn btn-primary" onClick={() => setStatus(ids, '발송중')}>발송중으로</button>
+              <button className="btn" onClick={() => setStatus(ids, '발송완료')}>발송완료로</button>
+              <button className="btn" onClick={exportExcel}>롯데 엑셀 받기</button>
+            </div>
+            <details className="sel-sheet-more">
+              <summary>그 밖에 (배송완료·되돌리기·합치기·삭제)</summary>
+              <div className="sel-sheet-grid">
+                <button className="btn" onClick={() => setStatus(ids, '배송완료')}>배송완료로</button>
+                <button className="btn" onClick={() => setStatus(ids, '접수')}>접수로 되돌리기</button>
+                <button className="btn" onClick={() => setPaid(ids, false)}>입금확인 해제</button>
+                <button className="btn" onClick={mergeSelected} disabled={sel.size < 2}>주문 합치기</button>
+                <button className="btn" onClick={() => setStatus(ids, '취소')}>주문 취소</button>
+                <button type="button" className="btn btn-danger" onClick={deleteSelected}>{sel.size}건 삭제</button>
+              </div>
+            </details>
+          </div>
+        )}
+        {sel.size > 0 && !mobile && (
           <div className="actions sel-bar" role="region" aria-label="선택한 주문 처리">
             <b>선택 {sel.size}건</b>
             <button className="btn btn-primary" onClick={() => setStatus(ids, '발송중')}>발송중</button>
@@ -643,5 +700,180 @@ export default function Orders({ orders, products = [], reload, notify }) {
         />
       )}
     </>
+  );
+}
+
+// ---------- 휴대폰용 주문 카드 ----------
+// 표를 억지로 접지 않고, 한 주문을 위에서 아래로 읽고 큰 버튼으로 바로 처리하게 그림.
+// 순서: 주문번호·상태 → 주문자 → 받는 분마다(주소·상품·송장 입력·배송 안내) → 금액 → 입금·다음 단계 → 주문 안내·고치기
+function OrderCard({ o, dup, selecting, selected, onToggle, act, saved }) {
+  const ships = bySeq(o);
+  const unpaid = isUnpaid(o);
+  const locked = o.status === '취소' || !!o.purged_at;
+  const next = NEXT[o.status] && !o.purged_at ? NEXT[o.status] : null;
+
+  return (
+    <article className={`ocard ${rowTone(o)}${selected ? ' picked' : ''}`} aria-label={`주문 ${o.id}번`}>
+      <header className="oc-head">
+        {selecting && (
+          <label className="oc-check">
+            <input type="checkbox" aria-label={`${o.id} 선택`} checked={selected} onChange={onToggle} />
+          </label>
+        )}
+        <div className="oc-title" onClick={selecting ? onToggle : undefined}>
+          <b className="oc-no">{o.id}번</b>
+          <span className="muted" title={date(o.created_at)}>{shortDate(o.created_at)}</span>
+        </div>
+        <StatusPill status={o.status} />
+      </header>
+
+      {/* 주문자 */}
+      <div className="oc-buyer">
+        {o.purged_at ? (
+          <div className="muted">개인정보 파기됨 ({date(o.purged_at)})</div>
+        ) : (
+          <>
+            <div className="oc-who">
+              <span className="oc-label">주문자</span>
+              <b>{o.buyer_name}</b>
+              {isFarm(o) && <span className="oc-tag farm">농장 주문</span>}
+              <a className="oc-tel" href={`tel:${String(o.buyer_phone || '').replace(/\D/g, '')}`}>{phone(o.buyer_phone)}</a>
+            </div>
+            {o.payer_name && <div className="muted">입금자 {o.payer_name}</div>}
+            {o.referrer_name && <div className="muted">추천인 {o.referrer_name}</div>}
+          </>
+        )}
+      </div>
+
+      {/* 받는 분마다 */}
+      {ships.map((s) => {
+        const nos = trackingList(s.tracking_no);
+        return (
+          <section className="oc-ship" key={s.id}>
+            {o.purged_at ? (
+              <div className="muted">받는 분 {s.seq} · 개인정보 파기됨</div>
+            ) : (
+              <>
+                <div className="oc-who">
+                  <span className="oc-label">받는 분{ships.length > 1 ? ` ${s.seq}` : ''}</span>
+                  <b>{s.recipient_name}</b>
+                  {dup.ships[s.id] && <span className="oc-tag dup" title={dup.ships[s.id]}>중복 의심</span>}
+                  <a className="oc-tel" href={`tel:${String(s.recipient_phone || '').replace(/\D/g, '')}`}>{phone(s.recipient_phone)}</a>
+                </div>
+                <div className="oc-addr">({s.zipcode}) {s.address1} {s.address2}</div>
+              </>
+            )}
+            <div className="oc-items">
+              {(s.shipment_items || []).map((it) => (
+                <span key={it.id}>{it.products?.name} {Number(it.products?.weight_kg)}kg <b>× {it.qty}</b></span>
+              ))}
+            </div>
+            {!o.purged_at && s.memo && <div className="oc-memo">메모: {s.memo}</div>}
+
+            <TrackingField o={o} s={s} nos={nos} locked={locked} saved={saved === s.id} save={act.saveTracking} />
+
+            {nos.length > 0 && canShare(o) && s.track_token && (
+              <div className="oc-row">
+                {s.share_sent_at ? (
+                  <>
+                    <span className="oc-sent" title={SHARE_TIP}>✓ 배송 안내 보냄 {md(kstDate(s.share_sent_at))}</span>
+                    <button type="button" className="btn oc-btn-sub" onClick={() => act.shareShip(o, s)}>다시 보내기</button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-kakao oc-btn-wide" title={SHARE_TIP} onClick={() => act.shareShip(o, s)}>
+                    {ships.length > 1 ? `${s.recipient_name}님께 ` : ''}배송 안내 카톡 보내기
+                  </button>
+                )}
+                <button type="button" className="btn oc-btn-sub" onClick={() => act.copyShip(o, s)}>문구 복사</button>
+              </div>
+            )}
+          </section>
+        );
+      })}
+
+      {/* 금액 + 큰 처리 버튼 */}
+      <div className="oc-sum">
+        <span>금액</span>
+        <b className="num">{won(o.total_price)}</b>
+        <span className="muted">{boxesOf(o)}박스</span>
+      </div>
+      <div className="oc-actions">
+        {o.status !== '취소' && (
+          <button
+            type="button"
+            className={`btn oc-paid ${o.paid_at ? 'on' : unpaid ? 'unpaid' : ''}`}
+            aria-pressed={!!o.paid_at}
+            onClick={() => act.setPaid([o.id], !o.paid_at)}
+          >
+            {o.paid_at ? <>✓ 입금됨 <small>{shortDate(o.paid_at)}</small></> : '입금 확인하기'}
+          </button>
+        )}
+        {next && (
+          <button type="button" className="btn btn-primary oc-next" onClick={() => act.setStatus([o.id], next)}>
+            {{ 발송중: '발송중으로', 발송완료: '발송완료로', 배송완료: '배송완료로' }[next]} →
+          </button>
+        )}
+      </div>
+      {!o.purged_at && (
+        <div className="oc-row oc-foot">
+          {canShare(o) && (o.order_shared_at
+            ? <span className="oc-sent" title={SHARE_TIP}>✓ 주문 안내 보냄 {md(kstDate(o.order_shared_at))}</span>
+            : <button type="button" className="btn btn-kakao oc-btn-wide" title={SHARE_TIP} onClick={() => act.shareOrder(o)}>주문 안내 카톡</button>)}
+          <button type="button" className="btn oc-btn-sub" onClick={() => act.edit(o.id)}>고치기</button>
+          {canShare(o) && (
+            <details className="more oc-more">
+              <summary aria-label="더보기">⋯</summary>
+              <div className="more-menu">
+                {o.order_shared_at && <button type="button" className="btn btn-kakao" onClick={() => act.shareOrder(o)}>주문 안내 다시 보내기</button>}
+                <button type="button" className="btn" onClick={() => act.copyOrder(o)}>주문 안내 문구 복사</button>
+                {ships.length > 1 && <button type="button" className="btn" onClick={() => act.copyRecipientLinks(o)}>받는 분별 조회 링크 복사</button>}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+    </article>
+  );
+}
+
+// 송장번호 칸 (휴대폰): 숫자 자판, 송장 하나에 한 칸. 이미 넣은 송장은 아래에 한 줄씩 + 지우기.
+// 저장은 '저장' 버튼(또는 칸을 벗어날 때). 숫자 자판에는 엔터가 없는 폰이 많아서 버튼을 크게 둠
+function TrackingField({ o, s, nos, locked, saved, save }) {
+  const [v, setV] = useState('');
+  const commit = () => {
+    const add = trackingList(v);
+    if (!add.length) return;
+    setV('');
+    save(o, s, [...nos, ...add].join(', '));
+  };
+  const remove = (no) => {
+    if (!confirm(`송장번호 ${no}를 지울까요?`)) return;
+    save(o, s, nos.filter((x) => x !== no).join(', '));
+  };
+  return (
+    <div className="oc-trk">
+      <div className="oc-label">송장번호{nos.length > 1 ? ` ${nos.length}개` : ''}</div>
+      {nos.map((no) => (
+        <div className="oc-trk-no" key={no}>
+          <b className="num">{no}</b>
+          {!locked && <button type="button" className="btn-text" onClick={() => remove(no)} aria-label={`${no} 지우기`}>지우기</button>}
+        </div>
+      ))}
+      {!locked && (
+        <div className="oc-trk-add">
+          <input
+            className="tracking-input" inputMode="numeric" enterKeyHint="done" autoComplete="off"
+            aria-label={`${s.recipient_name || ''} 송장번호 ${nos.length ? '추가' : '입력'}`}
+            placeholder={nos.length ? '송장 더 넣기' : '송장번호 12자리'}
+            value={v} onChange={(e) => setV(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            onBlur={commit}
+          />
+          {/* 누르면 칸을 벗어나면서 저장됨 (onBlur) */}
+          <button type="button" className="btn oc-save" disabled={!v.trim()}>저장</button>
+        </div>
+      )}
+      {saved && <span className="saved" role="status">저장됨 ✓</span>}
+    </div>
   );
 }
