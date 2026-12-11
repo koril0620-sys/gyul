@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 import { won, phone, date, shortDate, kstDate, kstToday, addDays, trackingList, productLabel } from '@/lib/format';
 import { StatusPill } from '@/components/StatusSteps';
 import { downloadLotteExcel, parseTrackingFile } from '@/lib/excel';
+import { matchTracking } from '@/lib/trackingMatch';
 import { config } from '@/lib/config';
 import { isFarmPhone } from '@/lib/messages';
 import { KakaoSdk, shareText, copyText, orderMessage, shippedMessage, trackUrl, siteOrigin } from '@/lib/kakaoShare';
@@ -63,7 +64,6 @@ const itemsKey = (s) => {
   for (const it of s.shipment_items || []) qty[it.product_id] = (qty[it.product_id] || 0) + it.qty;
   return Object.keys(qty).map(Number).sort((a, b) => a - b).map((id) => `${id}:${qty[id]}`).join(',');
 };
-const itemLabel = (it) => it.products?.ship_name?.trim() || `${it.products?.name}${Number(it.products?.weight_kg)}k`;
 
 export default function Orders({ orders, products = [], reload, notify }) {
   const orderText = (o) => orderMessage(msgOrder(o, isFarm(o)));
@@ -296,7 +296,7 @@ export default function Orders({ orders, products = [], reload, notify }) {
     copyMsg([`[${config.farmName}] 주문 ${o.id}번 받는 분별 배송 조회`, ...lines, '받는 분께 각자 링크를 보내 주세요.'].join('\n'));
   }
 
-  // 택배사에서 받은 송장 엑셀 → 받는 사람 이름 + 전화번호로 배송지를 찾아 송장번호 입력
+  // 택배사에서 받은 송장 엑셀 → 받는 사람으로 배송지를 찾아 송장번호 입력 (짝 찾기는 lib/trackingMatch.js)
   async function uploadTracking(e) {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -305,52 +305,10 @@ export default function Orders({ orders, products = [], reload, notify }) {
     try { groups = await parseTrackingFile(file); } catch (err) { return notify(err.message); }
     if (!groups.length) return notify('받는 사람과 송장번호가 함께 있는 줄이 없어요.');
 
-    // 짝을 찾는 대상: 취소·파기가 아니고 접수·발송중인 주문의 배송지
-    const byKey = {};
-    for (const o of orders) {
-      if (o.purged_at || !['접수', '발송중'].includes(o.status)) continue;
-      for (const s of o.shipments || []) {
-        (byKey[personKey(s.recipient_name, s.recipient_phone)] ||= []).push({ o, s, addr: addrKey(`${s.address1 || ''}${s.address2 || ''}`) });
-      }
-    }
-
-    const picked = {}; // 배송지 id → { o, s, nos: Set, mismatch }
-    const missed = [];
-    for (const g of groups) {
-      let cands = byKey[personKey(g.name, g.phone)] || [];
-      if (cands.length > 1) {
-        // 0) 이미 이 송장번호가 들어 있는 배송지가 있으면 그곳 (같은 파일을 다시 올린 경우)
-        const already = cands.filter((c) => trackingList(c.s.tracking_no).some((no) => g.trackings.includes(no)));
-        if (already.length) cands = already;
-      }
-      if (cands.length > 1) {
-        // a) 주소가 같거나 한쪽이 다른 쪽을 포함
-        const ga = addrKey(g.address);
-        const a = cands.filter((c) => ga && c.addr && (c.addr === ga || c.addr.includes(ga) || ga.includes(c.addr)));
-        if (a.length) cands = a;
-      }
-      if (cands.length > 1) {
-        // b) 같은 상품이 있고 그 상품 박스 수가 엑셀 수량과 같음
-        const b = cands.filter((c) => {
-          const qty = (c.s.shipment_items || []).filter((it) => itemLabel(it) === g.product).reduce((n, it) => n + it.qty, 0);
-          return qty > 0 && qty === g.qty;
-        });
-        if (b.length) cands = b;
-      }
-      if (cands.length > 1) {
-        // c) 송장이 아직 없는(이번에 넣은 것도 없는) 배송지 중 주문번호가 가장 작은 곳
-        const empty = cands.filter((c) => !c.s.tracking_no && !picked[c.s.id]).sort((x, y) => x.o.id - y.o.id || x.s.seq - y.s.seq);
-        cands = empty.slice(0, 1);
-      }
-      if (cands.length !== 1) { missed.push(g); continue; }
-      const { o, s } = cands[0];
-      const p = (picked[s.id] ||= { o, s, nos: new Set(), mismatch: false });
-      g.trackings.forEach((no) => p.nos.add(no));
-      if (g.mismatch) p.mismatch = true;
-    }
+    // 받는 사람 이름·전화번호·주소로 배송지 찾기 (lib/trackingMatch.js)
+    const { picked: list, missed } = matchTracking(groups, orders);
 
     // 저장: 이미 있던 송장과 합치고 중복은 뺌. 바뀐 게 없으면 저장하지 않음
-    const list = Object.values(picked);
     const failed = [];
     await Promise.all(list.map(async (p) => {
       const merged = [...new Set([...trackingList(p.s.tracking_no), ...p.nos])].join(', ');
@@ -374,7 +332,7 @@ export default function Orders({ orders, products = [], reload, notify }) {
       trackings: ok.reduce((n, p) => n + p.nos.size, 0),
       places: ok.length,
       shipped,
-      missed: missed.map((g) => ({ name: g.name, row: g.row })),
+      missed,
       mismatch: ok.filter((p) => p.mismatch).map((p) => p.s.recipient_name),
       failed,
     });
@@ -422,8 +380,12 @@ export default function Orders({ orders, products = [], reload, notify }) {
           {upload.missed.length > 0 && (
             <div>
               <b>못 찾음 {upload.missed.length}줄</b>:{' '}
-              {upload.missed.slice(0, 20).map((m) => `${m.name} (${m.row}행)`).join(', ')}
-              {upload.missed.length > 20 && ` 외 ${upload.missed.length - 20}명`}
+              <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                {upload.missed.slice(0, 30).map((m) => (
+                  <li key={m.row}>{m.name} ({m.row}행, {m.reason}): <span className="num">{m.trackings.join(', ')}</span></li>
+                ))}
+              </ul>
+              {upload.missed.length > 30 && ` 외 ${upload.missed.length - 30}줄`}
             </div>
           )}
           {upload.mismatch.length > 0 && (
@@ -669,7 +631,7 @@ export default function Orders({ orders, products = [], reload, notify }) {
         <details className="panel-foot">
           <summary>엑셀·송장 도움말</summary>
           엑셀은 받는 분 한 곳·상품 한 종류당 한 줄이고, A열(주문번호)은 빈칸으로 나가요. 추천인은 엑셀에 포함되지 않아요.
-          택배사에서 송장번호를 붙여 돌려준 엑셀을 그대로 &quot;송장 엑셀 업로드&quot;로 올리면 받는 사람 이름 + 전화번호로 배송지를 찾아 송장이 들어가요(박스마다 송장 하나).
+          택배사에서 송장번호를 붙여 돌려준 엑셀을 그대로 &quot;송장 엑셀 업로드&quot;로 올리면 받는 사람 이름·전화번호(안 맞으면 전화번호만, 이름+주소)로 배송지를 찾아 송장이 들어가요. 수량이 2 이상이면 아래 줄 송장까지 한 배송지에 모두 들어가요. 송장을 넣기 전에 발송완료로 바꿔 둔 주문도 찾아요.
           못 찾은 건 표의 송장 칸에 직접 넣으면 되고, 여러 개는 쉼표로 구분해요. 송장이 들어가면 접수 주문이 자동으로 발송중이 돼요. 입금 여부는 배송과 따로 체크해요.
         </details>
       </section>
