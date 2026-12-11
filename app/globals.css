@@ -175,6 +175,9 @@ table.grid td.nowrap { white-space: nowrap; }
 .dep-item { border-top: 1px solid var(--line); padding: 8px 0; }
 .dep-item > div + div { margin-top: 4px; }
 .dep-cands { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dep-cand { height: auto; min-height: 36px; padding: 6px 10px; font-size: 13px; border-radius: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; font-weight: 400; }
+.dep-tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--line); color: var(--text); }
+.dep-tag.ok { background: #e3f4e6; color: #1f7a33; font-weight: 700; }
 .dep-waiting { max-height: 320px; overflow: auto; }
 
 /* ---------- 주문 고치기 창 ---------- */
