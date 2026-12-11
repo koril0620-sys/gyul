@@ -5,7 +5,6 @@ import { supabase } from '@/lib/supabase';
 import { won, date } from '@/lib/format';
 import { parseDepositFile, parseDepositText, matchDeposits } from '@/lib/deposits';
 
-const MINI = { height: 32, fontSize: 13, padding: '0 10px', borderRadius: 6 };
 const who = (o) => `${o.id}번 ${o.buyer_name}${o.payer_name && o.payer_name !== o.buyer_name ? ` (입금자 ${o.payer_name})` : ''}`;
 // 받는 분 이름들 (주문자와 같은 이름은 뺌)
 const toWhom = (o) => {
@@ -136,7 +135,7 @@ export default function Deposits({ orders, reload, notify, onClose }) {
                     {ok === 'skip' ? <div className="muted">건너뜀</div> : ok ? <div style={{ color: 'var(--green)', fontWeight: 700 }}>주문 {ok.join(', ')}번 입금확인함</div> : (
                       <div className="dep-cands">
                         {u.together ? (
-                          <button className="btn" style={MINI} onClick={() => confirmOne(u, u.cands)}>
+                          <button className="btn dep-cand" onClick={() => confirmOne(u, u.cands)}>
                             {u.cands.map((c) => `${c.o.id}번`).join('+')} 모두 입금확인 ({won(u.cands.reduce((n, c) => n + c.o.total_price, 0))})
                           </button>
                         ) : u.cands.slice(0, 6).map((c) => (

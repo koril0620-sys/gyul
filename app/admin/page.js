@@ -126,7 +126,7 @@ export default function AdminPage() {
     <div className="admin">
       <header className="topbar">
         <div className="brand">{config.farmName} <b>관리자</b></div>
-        <nav className="tabs">
+        <nav className="tabs hide-sm">
           {[['orders', '주문'], ['referrals', '추천인'], ['products', '상품·판매']].map(([k, l]) => (
             <button key={k} aria-current={tab === k ? 'page' : undefined} onClick={() => goTab(k)}>{l}</button>
           ))}
@@ -134,14 +134,18 @@ export default function AdminPage() {
         <div className="right">
           {!seasonStart && <span style={{ color: 'var(--accent-text)', fontWeight: 700 }}>시즌 시작일을 정해 주세요</span>}
           {loadedAt && <span className="muted hide-sm" title="화면을 보고 있으면 1분마다 자동으로 새로 불러와요">{loadedAt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준</span>}
-          <button className="btn" style={{ height: 36 }} onClick={reload}>새로고침</button>
-          <button className="btn" style={{ height: 36 }} aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+          <button className="btn topbar-reload" style={{ height: 36 }} onClick={reload}>새로고침</button>
+          <button className="btn hide-sm" style={{ height: 36 }} aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
             {kakaoWarn && <span title="카톡 알림을 확인해 주세요" style={{ color: '#C4320A' }}>● </span>}설정 {menu ? '▴' : '▾'}
           </button>
         </div>
         {/* 카톡 상태는 메뉴를 닫아 둬도 확인해야 해서 항상 그려 두고 숨김 */}
         {(
           <div className="topmenu" hidden={!menu}>
+            <div className="topmenu-head show-sm">
+              <b>설정</b>
+              <button type="button" className="btn" onClick={() => setMenu(false)}>닫기</button>
+            </div>
             <div className="topmenu-row">
               <b>카톡 새 주문 알림</b>
               <KakaoStatus token={session.access_token} notify={notify} onWarn={setKakaoWarn} />
@@ -168,11 +172,23 @@ export default function AdminPage() {
       {kakaoWarn && !menu && (
         <button type="button" className="warn-bar" onClick={() => setMenu(true)}>카톡 새 주문 알림을 확인해 주세요 (눌러서 설정 열기)</button>
       )}
-      <main className="container">
+      <main className="container" data-tab={tab}>
         {tab === 'orders' && <Orders orders={seasonOrders} products={products} reload={reload} notify={notify} />}
         {tab === 'referrals' && <Referrals orders={seasonOrders} products={products} reload={reload} notify={notify} />}
         {tab === 'products' && <Products products={products} orders={seasonOrders} reload={reload} notify={notify} onDirtyChange={setDirty} />}
       </main>
+      {menu && <div className="menu-back show-sm" onClick={() => setMenu(false)} />}
+      {/* 휴대폰: 엄지로 누르기 쉬운 아래 메뉴 (위쪽 탭은 숨김) */}
+      <nav className="bnav show-sm" aria-label="관리자 메뉴">
+        {[['orders', '주문', '📦'], ['referrals', '추천인', '🤝'], ['products', '상품·판매', '🍊']].map(([k, l, i]) => (
+          <button key={k} type="button" aria-current={tab === k && !menu ? 'page' : undefined} onClick={() => { setMenu(false); goTab(k); }}>
+            <span aria-hidden="true">{i}</span>{l}
+          </button>
+        ))}
+        <button type="button" aria-current={menu ? 'page' : undefined} aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+          <span aria-hidden="true">{kakaoWarn ? '🔴' : '⚙️'}</span>설정
+        </button>
+      </nav>
       {flash && <div className="flash" role="status">{flash}</div>}
     </div>
   );
