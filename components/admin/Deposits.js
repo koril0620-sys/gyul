@@ -7,6 +7,13 @@ import { parseDepositFile, parseDepositText, matchDeposits } from '@/lib/deposit
 
 const MINI = { height: 32, fontSize: 13, padding: '0 10px', borderRadius: 6 };
 const who = (o) => `${o.id}번 ${o.buyer_name}${o.payer_name && o.payer_name !== o.buyer_name ? ` (입금자 ${o.payer_name})` : ''}`;
+// 받는 분 이름들 (주문자와 같은 이름은 뺌)
+const toWhom = (o) => {
+  const names = [...new Set((o.shipments || []).map((s) => (s.recipient_name || '').trim()).filter((n) => n && n !== o.buyer_name))];
+  if (!names.length) return '';
+  return `→ 받는 분 ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` 외 ${names.length - 3}명` : ''}`;
+};
+const hitLabel = (h) => (h ? `${h.role} ${h.raw} 이름 맞음` : '');
 const when = (d) => (d.at ? date(d.at) : '');
 const depLabel = (d) => `${when(d)} ${d.name || '(이름 없음)'} ${won(d.amount)}`.trim();
 
@@ -52,14 +59,21 @@ export default function Deposits({ orders, reload, notify, onClose }) {
     try { await run(parseDepositText(paste), '붙여넣은 내역'); setPaste(''); } catch (err) { setBusy(false); notify(err.message); }
   }
 
+  // cands: [{ o, hit, amountOk }]
   async function confirmOne(u, cands) {
-    const ids = cands.map((o) => o.id);
+    const ids = cands.map((c) => c.o.id);
+    const c0 = cands[0];
+    // 이름이 안 맞는 주문(제3자 입금)을 고르고 주문에 입금자명이 비어 있으면, 보낸 사람 이름을 입금자명으로 남김
+    const savePayer = !u.together && !c0.hit && u.d.name && !c0.o.payer_name ? u.d.name : '';
     const ask = u.together
       ? `입금 ${won(u.d.amount)}(${u.d.name || '이름 없음'})으로 주문 ${ids.join(', ')}번을 모두 입금확인할까요?`
-      : `입금 ${won(u.d.amount)}(${u.d.name || '이름 없음'})을 주문 ${who(cands[0])} (${won(cands[0].total_price)})의 입금으로 확인할까요?`;
+      : `입금 ${won(u.d.amount)}(${u.d.name || '이름 없음'})을 주문 ${who(c0.o)} (${won(c0.o.total_price)})의 입금으로 확인할까요?`
+        + (c0.o.total_price !== u.d.amount ? `\n※ 금액이 ${won(Math.abs(c0.o.total_price - u.d.amount))} ${c0.o.total_price > u.d.amount ? '모자라요' : '많아요'}.` : '')
+        + (savePayer ? `\n※ 이 주문의 입금자명을 "${savePayer}"(으)로 적어 둘게요.` : '');
     if (!confirm(ask)) return;
     const fails = await markPaid(ids.map((id) => ({ id, at: u.d.at })));
     if (fails.length) return notify('입금 저장 실패: ' + fails.join(', ') + '번');
+    if (savePayer) await supabase.from('orders').update({ payer_name: savePayer }).eq('id', c0.o.id).is('payer_name', null);
     setDone((x) => ({ ...x, [u.d.key]: ids }));
     notify(`주문 ${ids.join(', ')}번 입금확인`);
     reload();
@@ -94,7 +108,8 @@ export default function Deposits({ orders, reload, notify, onClose }) {
         />
         <div><button className="btn" disabled={busy || !paste.trim()} onClick={onPaste}>붙여넣은 내역 확인</button></div>
         <div className="muted" style={{ fontSize: 12 }}>
-          이름(입금자명 또는 주문자)과 금액이 모두 맞는 입금은 바로 입금확인돼요. 이름이나 금액 중 하나만 맞으면 &quot;확인 필요&quot;로 보여 드려요.
+          보낸 이름을 주문의 <b>입금자명·주문자·받는 분</b> 이름과 모두 대조해요. 셋 중 하나와 이름이 맞고 금액도 같으면 바로 입금확인돼요.
+          이름이 아무와도 안 맞아도 금액이 같은 주문이 있으면(다른 사람이 대신 보낸 경우) 후보로 보여 드리니 눌러서 확인해 주세요.
           금액은 주문할 때 금액 기준이에요. 출금 줄은 무시해요.
         </div>
       </div>
@@ -116,16 +131,23 @@ export default function Deposits({ orders, reload, notify, onClose }) {
                 return (
                   <div key={u.d.key} className="dep-item" style={ok ? { opacity: 0.55 } : undefined}>
                     <div><b>{depLabel(u.d)}</b> <span className="muted">· {u.reason}</span></div>
+                    {u.thirdParty && !ok && <div className="muted" style={{ fontSize: 12 }}>보낸 분 이름이 주문자·받는 분·입금자명 누구와도 안 맞아요. 아는 분이 대신 보낸 게 맞는지 확인하고 눌러 주세요.</div>}
                     {u.d.text && u.d.text !== u.d.name && <div className="muted" style={{ fontSize: 12 }}>내역: {u.d.text}</div>}
                     {ok === 'skip' ? <div className="muted">건너뜀</div> : ok ? <div style={{ color: 'var(--green)', fontWeight: 700 }}>주문 {ok.join(', ')}번 입금확인함</div> : (
                       <div className="dep-cands">
                         {u.together ? (
                           <button className="btn" style={MINI} onClick={() => confirmOne(u, u.cands)}>
-                            {u.cands.map((o) => `${o.id}번`).join('+')} 모두 입금확인 ({won(u.cands.reduce((n, o) => n + o.total_price, 0))})
+                            {u.cands.map((c) => `${c.o.id}번`).join('+')} 모두 입금확인 ({won(u.cands.reduce((n, c) => n + c.o.total_price, 0))})
                           </button>
-                        ) : u.cands.slice(0, 6).map((o) => (
-                          <button key={o.id} className="btn" style={MINI} onClick={() => confirmOne(u, [o])}>
-                            {who(o)} · {won(o.total_price)} 로 확인
+                        ) : u.cands.slice(0, 6).map((c) => (
+                          <button key={c.o.id} className="btn dep-cand" onClick={() => confirmOne(u, [c])}>
+                            <span><b>{who(c.o)}</b> {toWhom(c.o)}</span>
+                            <span>
+                              {won(c.o.total_price)}{' '}
+                              {c.amountOk && <span className="dep-tag ok">금액 맞음</span>}
+                              {c.hit && <span className="dep-tag">{hitLabel(c.hit)}</span>}
+                              {' '}· 주문 {date(c.o.created_at)} <b>→ 이 주문으로 확인</b>
+                            </span>
                           </button>
                         ))}
                         {!u.together && u.cands.length > 6 && <span className="muted">외 {u.cands.length - 6}건 (검색해서 표에서 체크해 주세요)</span>}
@@ -155,7 +177,7 @@ export default function Deposits({ orders, reload, notify, onClose }) {
               <div className="dep-waiting">
                 {result.waiting.map((o) => (
                   <div key={o.id} className="dep-item">
-                    <b>{who(o)}</b> · {won(o.total_price)} <span className="muted">· 주문 {date(o.created_at)}</span>
+                    <b>{who(o)}</b> {toWhom(o)} · {won(o.total_price)} <span className="muted">· 주문 {date(o.created_at)}</span>
                   </div>
                 ))}
               </div>
@@ -165,9 +187,9 @@ export default function Deposits({ orders, reload, notify, onClose }) {
           {result.certain.length > 0 && (
             <details className="dep-group">
               <summary><b>✅ 자동으로 입금확인한 주문 {result.certain.length}건</b> (눌러서 보기)</summary>
-              {result.certain.map(({ d, o }) => (
+              {result.certain.map(({ d, o, hit }) => (
                 <div key={d.key} className="dep-item">
-                  {depLabel(d)} → <b>{who(o)}</b> {won(o.total_price)}
+                  {depLabel(d)} → <b>{who(o)}</b> {won(o.total_price)} {hit && <span className="dep-tag">{hitLabel(hit)}</span>}
                   {paidNow(o.id)
                     ? <button className="btn-text" onClick={() => undo(o)}>잘못 맞췄으면 해제</button>
                     : <span className="muted"> (해제됨)</span>}
