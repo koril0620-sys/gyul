@@ -10,6 +10,7 @@ import { config } from '@/lib/config';
 import { isFarmPhone } from '@/lib/messages';
 import { KakaoSdk, shareText, copyText, orderMessage, shippedMessage, trackUrl, siteOrigin } from '@/lib/kakaoShare';
 import Deposits from '@/components/admin/Deposits';
+import KakaoOrder from '@/components/admin/KakaoOrder';
 import OrderEdit from '@/components/admin/OrderEdit';
 
 const FILTERS = ['전체', '접수', '발송중', '발송완료', '배송완료', '취소'];
@@ -81,6 +82,7 @@ export default function Orders({ orders, products = [], reload, notify }) {
   const [sort, setSort] = useState('new');      // new = 최신 주문 먼저, old = 오래된 주문 먼저 (포장 순서)
   const [editOrder, setEditOrder] = useState(null); // 고치는 중인 주문 id
   const [showDeposits, setShowDeposits] = useState(false);
+  const [showKakao, setShowKakao] = useState(false); // 카톡 주문 넣기 창
   const [saved, setSaved] = useState(null); // 방금 송장을 저장한 배송지 id ("저장됨 ✓" 잠깐 표시)
   const fileRef = useRef();
 
@@ -368,6 +370,12 @@ export default function Orders({ orders, products = [], reload, notify }) {
         </details>
       )}
 
+      {showKakao && (
+        <KakaoOrder
+          products={products} notify={notify}
+          onClose={() => setShowKakao(false)} onSaved={(partial) => { if (!partial) setShowKakao(false); reload(); }}
+        />
+      )}
       {showDeposits && <Deposits orders={orders} reload={reload} notify={notify} onClose={() => setShowDeposits(false)} />}
 
       {upload && (
@@ -425,6 +433,7 @@ export default function Orders({ orders, products = [], reload, notify }) {
             </button>
           </div>
           <div className="ph-tools">
+            <button className="btn btn-kakao-order" onClick={() => setShowKakao(true)}>카톡 주문 넣기</button>
             <button className="btn" onClick={() => setShowDeposits((v) => !v)}>입금 내역으로 입금확인</button>
             <button className="btn" onClick={() => fileRef.current?.click()}>송장 엑셀 업로드</button>
             <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" hidden onChange={uploadTracking} />

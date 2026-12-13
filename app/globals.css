@@ -368,3 +368,16 @@ details.panel-foot summary { cursor: pointer; font-weight: 700; min-height: 32px
   .sel-bar > * { flex: none; }
   .sel-bar .btn { height: 44px; }
 }
+
+/* ---------- 카톡 주문 넣기 (관리자) ---------- */
+.btn-kakao-order { background: #FEE500; border-color: #FEE500; color: #191600; font-weight: 700; }
+.ko-paste { height: auto; min-height: 200px; padding: 12px; font-size: 16px; line-height: 1.5; resize: vertical; }
+.ko-notice { background: #FFF8E1; border: 1px solid #F3D27A; border-radius: 10px; padding: 12px 14px; font-size: 15px; line-height: 1.6; display: flex; flex-direction: column; gap: 2px; }
+.ko-diff { color: var(--danger); }
+.input.ko-empty { border-color: #E0A800; background: #FFFBEA; }
+.ko-src { white-space: pre-wrap; background: var(--soft); border-radius: 8px; padding: 10px; font-size: 14px; margin: 6px 0 0; }
+@media (max-width: 767px) {
+  .ph-tools .btn-kakao-order { flex-basis: 100%; height: 52px; font-size: 17px; }
+  .modal-back:has(.modal[aria-label="카톡 주문 넣기"]) { padding: 0; }
+  .modal[aria-label="카톡 주문 넣기"] { border-radius: 0; min-height: 100%; }
+}
